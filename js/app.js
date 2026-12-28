@@ -375,7 +375,8 @@ function telaViagem(v) {
         : h`<p>Esta viagem fica só neste celular. Exporte uma cópia de vez em quando: limpar os dados do navegador apaga tudo.</p>
       <p class="suave">Outra pessoa também pode importar a sua cópia; o app junta os lançamentos dos dois.</p>`}
       <div class="acoes"><button class="botao cheio" data-acao="exportar">Exportar cópia</button><button class="botao" data-acao="importar">Importar cópia</button></div></section>
-    ${gere && h`<section><h2>Esta viagem</h2><div class="acoes"><button class="botao" data-acao="renomear">Renomear</button><button class="botao perigo" data-acao="excluirViagem">Excluir viagem</button></div></section>`}`;
+    ${gere && h`<section><h2>Esta viagem</h2><div class="acoes"><button class="botao" data-acao="renomear">Renomear</button><button class="botao perigo" data-acao="excluirViagem">Excluir viagem</button></div></section>`}
+    <p class="suave" id="versao">${versao && `Versão do app: ${versao}`}</p>`;
 }
 /** "1 BRL em EUR" ou, com a cotação invertida, "1 EUR em BRL". */
 const rotuloCotacao = (v, m) => (m.invertida ? `1 ${v.moedaBase} em ${m.codigo}` : `1 ${m.codigo} em ${v.moedaBase}`);
@@ -1009,17 +1010,35 @@ async function iniciar() {
   else if (!viagemAtual()) escolherViagem(ativos('viagem')[0]?.id ?? null);
   desenhar();
   ligarNuvem();
-  if (!('serviceWorker' in navigator)) return;
-  const registro = await navigator.serviceWorker.register('sw.js').catch(() => null);
-  if (!registro) return;
-  const avisar = () => recado('Há uma versão nova do app.', 'Atualizar', () => {
-    navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
-    registro.waiting?.postMessage('ativar');
-  }, true);
-  if (registro.waiting && navigator.serviceWorker.controller) avisar();
-  registro.addEventListener('updatefound', () => {
-    const novo = registro.installing;
-    novo.addEventListener('statechange', () => { if (novo.state === 'installed' && navigator.serviceWorker.controller) avisar(); });
-  });
 }
+
+/** A versão nova entra sozinha: baixa ao abrir ou voltar ao app e recarrega quando não há nada sendo preenchido. */
+async function manterAtualizado() {
+  const sw = navigator.serviceWorker;
+  if (!sw) return;
+  let trocar = false;
+  const recarregar = () => {
+    const campo = document.activeElement?.matches('input, select, textarea');
+    const digitado = [...app.querySelectorAll('form input, form textarea')].some((c) => c.value !== c.defaultValue);
+    if (trocar && !folha.open && !campo && !digitado) { trocar = false; location.reload(); }
+  };
+  // Na primeira visita também há "controllerchange", mas a página já é a versão atual.
+  let tinha = Boolean(sw.controller);
+  sw.addEventListener('controllerchange', () => {
+    if (tinha) { trocar = true; recarregar(); setInterval(recarregar, 2000); }
+    tinha = true;
+    perguntarVersao();
+  });
+  perguntarVersao();
+  const registro = await sw.register('sw.js', { updateViaCache: 'none' }).catch(() => null);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) registro?.update().catch(() => {}); });
+}
+/** Mostrada na aba Viagem, para saber que versão está neste aparelho. */
+let versao = '';
+function perguntarVersao() {
+  const canal = new MessageChannel();
+  canal.port1.onmessage = (e) => { versao ||= e.data; const el = $('#versao'); if (el) el.textContent = `Versão do app: ${versao}`; };
+  navigator.serviceWorker.controller?.postMessage('versao', [canal.port2]);
+}
+manterAtualizado();
 iniciar();
