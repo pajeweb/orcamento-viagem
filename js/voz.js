@@ -123,7 +123,8 @@ function apelidos(pessoas) {
  * @param {{pessoas:{id:string,nome:string}[], moedas:string[], moedaPadrao:string, euId:string|null}} contexto
  * @returns rascunho com `avisos` sobre o que não foi entendido ou foi presumido
  */
-export function interpretar(frase, { pessoas, moedas, moedaPadrao, euId }) {
+/** `outras`: o que mais o reconhecedor ouviu, do mais recente ao mais antigo. O Chrome às vezes apaga "reais" só no texto final. */
+export function interpretar(frase, { pessoas, moedas, moedaPadrao, euId, outras = [] }) {
   const avisos = [];
   const reMoeda = regexMoeda(moedas);
   const limpa = frase.normalize('NFC').replace(/\u00a0/g, ' ').replace(/＄/g, '$').replace(/(?<![\p{L}\d])R\s+\$/giu, 'R$')
@@ -280,6 +281,7 @@ export function interpretar(frase, { pessoas, moedas, moedaPadrao, euId }) {
   let valor = null;
   let moeda = moedaPadrao;
   let moedaAusente = null;
+  let moedaDita = false;
   let textoValor = null;
   // "Hotel Real 32 euros": "real" antes do número pode ser nome; só vale com "em" ou "moeda".
   const antes = new RegExp(`(?<![a-z])(?:(?:em|moeda)\\s+(real)\\s+|(?!real${FIM})(${reMoeda})\\s*)(${NUM})`
@@ -287,6 +289,7 @@ export function interpretar(frase, { pessoas, moedas, moedaPadrao, euId }) {
   const depois = new RegExp(`${INICIO}(${NUM})\\s*(?:(?:de|em)\\s+)?(${reMoeda})(?!\\s*(?<=[$€£]\\s*)\\d)(?:\\s+e\\s+(\\d{1,2})(?:\\s+(?:centavos?|cents?)${FIM}|(?=\\s*(?:[,.;\\u0001]|$))))?`).exec(n);
   const centavos = achar(`(\\d{1,2})\\s+(?:centavos?|cents?)${FIM}`);
   const comMoeda = (m, textoMoeda, numero) => {
+    moedaDita = true;
     const { codigo, ausente } = identificarMoeda(textoMoeda, moedas);
     moeda = codigo;
     moedaAusente = ausente ?? null;
@@ -312,7 +315,14 @@ export function interpretar(frase, { pessoas, moedas, moedaPadrao, euId }) {
       if (solta) {
         const numero = textoValor;
         comMoeda(solta, solta[1] ?? solta[2], numero);
-      } else avisos.push(`Você não disse a moeda; considerei ${moedaPadrao}.`);
+      } else {
+        const r = outras.map((o) => interpretar(o, { pessoas, moedas, moedaPadrao, euId })).find((x) => x.moedaDita && (x.moeda || x.moedaAusente));
+        if (r) {
+          ({ moeda, moedaAusente, moedaDita } = r);
+          if (moedaAusente) avisos.unshift(...r.avisos.filter((a) => a.includes('não está cadastrada')));
+        } else if (moedas.length > 1) moeda = null; // quem usa o app pergunta, em vez de adivinhar
+        else avisos.push(`Você não disse a moeda; considerei ${moedaPadrao}.`);
+      }
     }
   }
   if (textoValor !== null) valor = lerValor(textoValor, moeda ?? moedaPadrao);
@@ -329,7 +339,7 @@ export function interpretar(frase, { pessoas, moedas, moedaPadrao, euId }) {
   if (!descricao) avisos.push('Não entendi a descrição.');
 
   return {
-    descricao, valor, moeda, moedaAusente, pagadorId, diasAtras,
+    descricao, valor, moeda, moedaAusente, moedaDita, pagadorId, diasAtras,
     divisao: {
       modo: pontos.size ? 'percentual' : 'igual',
       partes: participantes.map((pessoaId) => (pontos.size ? { pessoaId, pontos: pontos.get(pessoaId) ?? null } : { pessoaId })),

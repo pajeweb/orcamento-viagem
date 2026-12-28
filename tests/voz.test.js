@@ -43,8 +43,9 @@ for (const frase of [
 
 test('o que falta vira aviso, não palpite silencioso', () => {
   const r = interpretar('padaria 12', ctx);
-  assert.deepEqual([r.descricao, r.valor, r.moeda, r.pagadorId], ['Padaria', 1200, 'EUR', 'ana']);
-  assert.equal(r.avisos.length, 3);
+  assert.deepEqual([r.descricao, r.valor, r.moeda, r.pagadorId], ['Padaria', 1200, null, 'ana']);
+  assert.equal(r.moedaDita, false); // a tela pergunta a moeda
+  assert.equal(r.avisos.length, 2);
   const libra = interpretar('pub 20 libras paguei entre todos', ctx);
   assert.equal(libra.moeda, null);
   assert.equal(libra.avisos.length, 1);
@@ -85,7 +86,7 @@ test('reais nas várias formas em que a fala chega escrita', () => {
     const r = ler(`restaurante X, ${f}`);
     assert.deepEqual([r.descricao, r.valor, r.moeda, r.avisos], ['Restaurante X', 3250, 'BRL', []], f);
   }
-  for (const f of ['R$ 32,5', 'R$32,5', '$ 32,5', '32,5 reais', '32,5', '32 vírgula 5 reais', 'trinta e dois vírgula cinco reais', 'R$ 32.5']) {
+  for (const f of ['R$ 32,5', 'R$32,5', '$ 32,5', '32,5 reais', '32 vírgula 5 reais', 'trinta e dois vírgula cinco reais', 'R$ 32.5']) {
     const r = ler(`restaurante X, ${f}`, ['BRL', 'EUR']);
     assert.deepEqual([r.descricao, r.valor, r.moeda], ['Restaurante X', 3250, 'BRL'], f);
   }
@@ -114,4 +115,17 @@ test('valor em reais dentro de frases inteiras', () => {
     }
   }
   assert.equal(interpretar('bar R$ 10', { pessoas: grupo, moedas: ['EUR'], moedaPadrao: 'EUR', euId: null }).moedaAusente, 'BRL');
+});
+
+test('moeda que o Chrome apagou do texto final', () => {
+  const final = 'restaurante da baixinha 55,48 pago por Alexandre 53% para Alexandre';
+  const ler = (outras, moedas = ['EUR', 'BRL']) => interpretar(final, { pessoas: grupo, moedas, moedaPadrao: 'EUR', euId: 'Alexandre', outras });
+  for (const o of ['restaurante da baixinha 55 reais', 'restaurante da baixinha R$ 55,48 pago', 'restaurante da baixinha cinquenta e cinco reais e quarenta']) {
+    const r = ler(['restaurante da baixinha 55,48 pago por', o, 'restaurante']);
+    assert.deepEqual([r.valor, r.moeda, r.descricao, r.avisos], [5548, 'BRL', 'Restaurante da baixinha', []], o);
+  }
+  assert.equal(ler(['restaurante da baixinha 55']).moeda, null);
+  assert.equal(ler([]).moedaDita, false);
+  assert.equal(ler([], ['EUR']).moeda, 'EUR');
+  assert.equal(ler(['baixinha 55 reais'], ['EUR']).moedaAusente, 'BRL');
 });
