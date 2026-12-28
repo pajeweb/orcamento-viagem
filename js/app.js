@@ -241,8 +241,12 @@ function telaOrcamento(v) {
       <button class="botao cheio" data-acao="orcamento">Definir orçamento</button></div>`;
   }
   const gastos = daViagem('gasto');
-  return h`${orcamentos.map((o) => blocoOrcamento(v, o, gastos))}
-    <section><button class="botao" data-acao="orcamento">Novo orçamento</button></section>`;
+  // Pode acontecer ao juntar a cópia de outro aparelho, ou em dados anteriores a esta regra.
+  const repetidas = pessoas().filter((p) => orcamentos.filter((o) => o.divisao.partes.some((x) => x.pessoaId === p.id)).length > 1);
+  const livres = pessoas().some((p) => !orcamentos.some((o) => o.divisao.partes.some((x) => x.pessoaId === p.id)));
+  return h`${repetidas.length > 0 && h`<p class="aviso">Em mais de um orçamento: ${repetidas.map((p) => p.nome).join(', ')}. Cada pessoa deve ficar em um só; altere um deles.</p>`}
+    ${orcamentos.map((o) => blocoOrcamento(v, o, gastos))}
+    ${livres ? h`<section><button class="botao" data-acao="orcamento">Novo orçamento</button></section>` : h`<p class="suave">Todas as pessoas já têm orçamento.</p>`}`;
 }
 function blocoOrcamento(v, o, gastos) {
   const { moeda, divisao } = o;
@@ -448,17 +452,26 @@ function folhaVoz() {
   ouvir();
 }
 
+/** Cada pessoa participa de um só orçamento: pessoaId → outro orçamento em que ela já está. */
+function emOutroOrcamento(id) {
+  return new Map(daViagem('orcamento').filter((x) => x.id !== id).flatMap((x) => x.divisao.partes.map((p) => [p.pessoaId, x])));
+}
+
 function folhaOrcamento(o) {
   const v = viagemAtual();
-  const lista = pessoas();
-  const inicial = euId() ? [{ pessoaId: euId() }] : [];
+  const ocupadas = emOutroOrcamento(o?.id);
+  const jaNeste = new Set(o?.divisao.partes.map((p) => p.pessoaId));
+  const lista = pessoas().filter((p) => !ocupadas.has(p.id) || jaNeste.has(p.id));
+  const fora = pessoas().filter((p) => !lista.includes(p));
+  const inicial = lista.some((p) => p.id === euId()) ? [{ pessoaId: euId() }] : [];
   abrirFolha(h`<form id="f-orc" autocomplete="off"><h2 id="folha-titulo">${o ? 'Alterar orçamento' : 'Novo orçamento'}</h2>
     <label class="campo"><span>Nome do orçamento</span><input name="nome" required maxlength="60" placeholder="Ex.: Ana e Beto" value="${o?.nome}"></label>
     ${campoDivisao('Quem participa do orçamento', lista, o?.divisao ?? { modo: 'percentual', partes: inicial })}
+    ${fora.length > 0 && h`<p class="suave" id="fora">Já têm orçamento: ${fora.map((p) => `${p.nome} (${ocupadas.get(p.id).nome})`).join(', ')}.</p>`}
     <label class="campo"><span>Pessoa cujo valor você vai informar</span><select name="referencia" required></select></label>
     <div class="par"><label class="campo"><span>Valor dessa pessoa</span><input name="valor" required inputmode="decimal" value="${o ? D.paraCampo(o.valorReferencia, o.moeda) : ''}"></label>
     <label class="campo"><span>Moeda</span><select name="moeda">${opcoesMoeda(codigos(v), o?.moeda ?? v.moedaBase)}</select></label></div>
-    <p id="total-orc"></p><p class="aviso" id="repetidos" hidden></p>
+    <p id="total-orc"></p>
     ${rodape('Salvar', o && h`<button type="button" class="botao perigo" data-acao="excluir" data-id="${o.id}">Excluir</button>`)}</form>`);
   const form = $('#f-orc');
   const f = form.elements;
@@ -477,10 +490,6 @@ function folhaOrcamento(o) {
     const participantes = lista.filter((p) => $(`#part-${p.id}`).checked);
     if (!participantes.some((p) => p.id === referencia)) referencia = participantes[0]?.id;
     f.referencia.innerHTML = h`${opcoesPessoa(participantes, referencia)}`;
-    const outros = daViagem('orcamento').filter((x) => x.id !== o?.id);
-    const repetidos = participantes.filter((p) => outros.some((x) => x.divisao.partes.some((y) => y.pessoaId === p.id)));
-    $('#repetidos').hidden = !repetidos.length;
-    $('#repetidos').textContent = `Já em outro orçamento: ${repetidos.map((p) => p.nome).join(', ')}. A parte dessa pessoa em cada gasto vai reduzir o saldo dela em todos os orçamentos de que participa.`;
     const { erro, orcamento } = montar();
     const r = erro ? null : C.calcularOrcamento(orcamento);
     mostrarPartes(form, orcamento.divisao, r?.porPessoa, orcamento.moeda);
@@ -493,6 +502,8 @@ function folhaOrcamento(o) {
     const n = f.nome.value.trim();
     if (!n) return 'Dê um nome ao orçamento.';
     if (erro) return erro;
+    const repetida = orcamento.divisao.partes.find((p) => emOutroOrcamento(o?.id).has(p.pessoaId));
+    if (repetida) return `${nome(repetida.pessoaId)} já está em outro orçamento. Desmarque aqui ou tire do outro.`;
     await gravar({ ...(o ?? { tipo: 'orcamento', viagemId }), nome: n, ...orcamento });
     return null;
   });
