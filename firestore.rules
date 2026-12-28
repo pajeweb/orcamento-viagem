@@ -1,0 +1,60 @@
+rules_version = '2';
+
+// Quem vê e altera o quê. Estas regras rodam no servidor: valem mesmo que alguém modifique o app.
+//  - Participante: pessoa cujo e-mail do Google o gestor cadastrou na viagem.
+//  - Gestor: quem compartilhou a viagem.
+service cloud.firestore {
+  match /databases/{banco}/documents {
+    function entrou() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function email() {
+      return request.auth.token.email.lower();
+    }
+
+    match /viagens/{viagemId} {
+      function viagem() {
+        return get(/databases/$(banco)/documents/viagens/$(viagemId)).data;
+      }
+      function participa() {
+        return entrou() && email() in viagem().emails;
+      }
+      function gestor() {
+        return entrou() && viagem().gestorUid == request.auth.uid;
+      }
+      function viagemValida(d) {
+        return d.id == viagemId && d.tipo == 'viagem' && d.gestorUid == request.auth.uid
+          && email() in d.emails && d.emails.size() <= 50
+          && d.vinculos.keys().hasOnly(d.emails) && d.vinculos.size() == d.emails.size();
+      }
+
+      allow read: if entrou() && email() in resource.data.emails;
+      allow create: if entrou() && viagemValida(request.resource.data);
+      allow update: if entrou() && resource.data.gestorUid == request.auth.uid && viagemValida(request.resource.data);
+
+      // Pessoas, gastos e pagamentos: todos os participantes veem.
+      match /registros/{id} {
+        function registroValido(d) {
+          return d.id == id && d.viagemId == viagemId && d.tipo in ['pessoa', 'gasto', 'pagamento'];
+        }
+        function lancamento(d) {
+          return d.tipo in ['gasto', 'pagamento'];
+        }
+        allow read: if participa();
+        allow create: if registroValido(request.resource.data) && request.resource.data.autorUid == request.auth.uid
+          && (gestor() || (participa() && lancamento(request.resource.data)));
+        allow update: if registroValido(request.resource.data)
+          && request.resource.data.tipo == resource.data.tipo
+          && request.resource.data.autorUid == resource.data.autorUid
+          && (gestor() || (participa() && lancamento(resource.data) && resource.data.autorUid == request.auth.uid));
+      }
+
+      // Orçamentos: o gestor vê e gere todos; os demais só consultam aquele de que participam.
+      match /orcamentos/{id} {
+        allow read: if gestor() || (participa() && viagem().vinculos[email()] in resource.data.pessoaIds);
+        allow create, update: if gestor() && request.resource.data.id == id
+          && request.resource.data.viagemId == viagemId && request.resource.data.tipo == 'orcamento';
+      }
+    }
+  }
+}

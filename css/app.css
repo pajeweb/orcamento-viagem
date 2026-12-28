@@ -36,6 +36,7 @@ main { flex: 1; padding: 20px 16px 184px; display: grid; gap: 28px; align-conten
 section { display: grid; gap: 12px; }
 .linhas > li { border-bottom: 1px solid var(--linha); }
 .item { display: flex; gap: 12px; justify-content: space-between; align-items: center; width: 100%; min-height: 60px; padding: 10px 0; border: 0; background: none; text-align: left; }
+.item:disabled { color: inherit; cursor: default; }
 .item > :first-child { flex: 1; overflow-wrap: anywhere; }
 .item > :last-child { text-align: right; }
 .dia { margin-top: 8px; font-size: 14px; font-weight: 600; color: var(--suave); }

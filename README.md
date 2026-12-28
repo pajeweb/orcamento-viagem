@@ -14,13 +14,29 @@ App web instalável (PWA) para controlar o orçamento e os gastos de uma viagem 
 
 Abra o endereço do app no Chrome e use o menu ⋮ → **Adicionar à tela inicial**.
 
+## Viagem compartilhada
+
+Em **Viagem → Compartilhar com o grupo**, quem compartilha vira o gestor e cadastra o e-mail Google de cada pessoa.
+
+| | Gestor | Demais |
+| --- | --- | --- |
+| Gastos e acerto | vê tudo | vê tudo |
+| Lançar gasto ou pagamento | sim | sim |
+| Alterar ou excluir lançamento | qualquer um | só os que lançou |
+| Orçamentos | vê e gere todos | só consulta o seu |
+| Pessoas, moedas, taxas e viagem | gere | só consulta |
+
+Quem garante isso é o servidor, pelas regras de `firestore.rules`. Mudou o arquivo, é preciso publicá-lo em Firestore → Rules no console do Firebase.
+
 ## Onde ficam os dados
 
-Só no navegador do aparelho (IndexedDB). Nada é enviado a um servidor do app. Limpar os dados do navegador apaga tudo: use **Viagem → Exportar cópia**. No lançamento por voz, quem converte o áudio em texto é o serviço do navegador (no Chrome, o do Google).
+- **Viagem não compartilhada:** só no navegador do aparelho (IndexedDB). Limpar os dados do navegador apaga tudo: use **Viagem → Exportar cópia**.
+- **Viagem compartilhada:** no Firestore (Firebase, do Google), com cópia no aparelho para uso sem internet. Os participantes veem os e-mails uns dos outros.
+- **Voz:** quem converte o áudio em texto é o serviço do navegador (no Chrome, o do Google).
 
 ## Desenvolvimento
 
-Sem dependências nem etapa de compilação.
+Sem etapa de compilação.
 
 ```sh
 npm start        # http://localhost:8080
@@ -34,9 +50,12 @@ npm run versao   # obrigatório após mudar qualquer arquivo do app; sem isso os
 | `js/calculo.js` | Regras de orçamento, divisão, conversão e acerto |
 | `js/voz.js` | Transforma a frase em rascunho de gasto |
 | `js/dados.js` | Armazenamento, cópia e junção de dados |
+| `js/nuvem.js` | Login e viagens compartilhadas |
 | `js/app.js` | Telas |
 | `sw.js` | Uso sem internet e atualização |
 
-### Expansão para vários celulares
+### Firebase
 
-Cada registro tem identificador único, data de alteração e marca de exclusão, e `mesclar` já junta dados de dois aparelhos (vale a última alteração de cada registro). Hoje isso é feito importando a cópia de outra pessoa. Para sincronizar sozinho, faltam login, um servidor e o envio automático.
+- `js/nuvem.js` tem o login e a sincronização. A configuração nele só identifica o projeto; não é segredo.
+- Em `localhost` o app usa sempre o simulador (`npm run simulador`), nunca os dados reais. `npm run test:regras` testa as permissões com o simulador ligado.
+- `js/vendor/firebase.js` (versão 13.5.1) é gerado de `scripts/firebase-entrada.js`. Para atualizar, numa pasta com `firebase` e `esbuild` instalados: `npx esbuild firebase-entrada.js --bundle --minify --format=esm --target=es2022 --legal-comments=inline --outfile=firebase.js`.

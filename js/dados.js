@@ -58,6 +58,12 @@ const VALIDAR = {
   pagamento: (r) => texto(r.viagemId) && texto(r.de) && texto(r.para) && inteiro(r.valor) && moedaValida(r.moeda) && dataValida(r.data),
 };
 
+export const valido = (r) => Boolean(r) && texto(r.id) && Object.hasOwn(VALIDAR, r.tipo) && Number.isFinite(r.criadoEm)
+  && Number.isFinite(r.alteradoEm) && typeof r.excluido === 'boolean' && VALIDAR[r.tipo](r);
+
+/** Remove o que só faz sentido na viagem compartilhada: a cópia é sempre uma viagem local. */
+export const semAcesso = ({ gestorUid, emails, vinculos, autorUid, pessoaIds, ...r }) => r;
+
 /** Lê uma cópia de segurança e a junta aos registros locais. Lança erro sem alterar nada se houver inconsistência. */
 export function lerCopia(conteudo, locais) {
   let copia;
@@ -66,12 +72,8 @@ export function lerCopia(conteudo, locais) {
   if (![1, 2].includes(copia.versao)) throw new Error('Esta cópia é de uma versão mais nova do app. Atualize o app primeiro.');
   const danificada = new Error('A cópia está danificada; nada foi importado.');
   const recebidos = migrar(copia.registros);
-  for (const r of recebidos) {
-    const ok = r && texto(r.id) && Object.hasOwn(VALIDAR, r.tipo) && Number.isFinite(r.criadoEm)
-      && Number.isFinite(r.alteradoEm) && typeof r.excluido === 'boolean' && VALIDAR[r.tipo](r);
-    if (!ok) throw danificada;
-  }
-  const juntos = mesclar(locais, recebidos);
+  if (!recebidos.every(valido)) throw danificada;
+  const juntos = mesclar(locais, recebidos.map(semAcesso));
   const porId = new Map(juntos.map((r) => [r.id, r]));
   const pessoaDe = (id, viagemId) => porId.get(id)?.tipo === 'pessoa' && porId.get(id).viagemId === viagemId;
   for (const r of juntos) {
@@ -103,6 +105,7 @@ export async function abrirBanco() {
   });
   return {
     carregar: () => executar('readonly', (s) => s.getAll()),
+    apagar: (ids) => executar('readwrite', (s) => { ids.forEach((id) => s.delete(id)); }),
     gravar: (registros) => executar('readwrite', (s) => { registros.forEach((r) => s.put(r)); }),
   };
 }
