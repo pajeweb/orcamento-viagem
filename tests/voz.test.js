@@ -100,3 +100,18 @@ test('reais nas várias formas em que a fala chega escrita', () => {
   assert.match(ler('bar R$ 10', ['EUR']).avisos.join(), /BRL.*não está cadastrada/);
   assert.equal(ler('bar $ 10', ['USD', 'ARS', 'BRL']).moeda, null);
 });
+
+test('valor em reais dentro de frases inteiras', () => {
+  const valores = ['R$ 52,45', '52,45 reais', '52 reais e 45 centavos', '52 reais e 45', '52 e 45 reais', 'R$ 52 45', 'R$ 52 e 45', '52 reais 45 centavos', '52 reais 45',
+    'R$ 52,45 centavos', 'R$ 52 reais e 45 centavos', 'R$ 52 reais 45', '52 reais com 45 centavos', 'R$ 52, 45', 'RS 52,45', 'R 52,45', 'rs 52,45', '52,45 reis'];
+  const frases = [(v) => `restaurante X ${v}`, (v) => `Restaurante X, ${v}.`, (v) => `${v} restaurante X`, (v) => `gastei ${v} no restaurante X`,
+    (v) => `restaurante X ${v} pago por Alexandre 50% para Alexandre 25% para João 25% para Maria`, (v) => `restaurante X ${v} dividido entre todos`,
+    (v) => `restaurante X ${v} Alexandre pagou`, (v) => `restaurante X entre Alexandre e Maria ${v}`, (v) => `restaurante X ${v} 50 por cento Alexandre 50 por cento Maria`];
+  for (const v of valores) {
+    for (const f of frases) {
+      const r = interpretar(f(v), { pessoas: grupo, moedas: ['EUR', 'BRL'], moedaPadrao: 'EUR', euId: 'Alexandre' });
+      assert.deepEqual([r.descricao.toLowerCase(), r.valor, r.moeda, r.moedaAusente], ['restaurante x', 5245, 'BRL', null], f(v));
+    }
+  }
+  assert.equal(interpretar('bar R$ 10', { pessoas: grupo, moedas: ['EUR'], moedaPadrao: 'EUR', euId: null }).moedaAusente, 'BRL');
+});

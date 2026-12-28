@@ -47,8 +47,16 @@ function identificarMoeda(texto, codigos) {
   return { codigo: opcoes.length === 1 ? opcoes[0] : null, ausente: GENERICAS[tipo] || opcoes.length ? null : tipo };
 }
 
+const PALAVRA = '(reais|real|euros?|d[oó]lar(?:es)?|libras?|pesos?)';
+// "e 45" são centavos, a não ser que comece outra coisa: "50 reais e 50%", "10 reais e 20 euros".
+const SO_CENTAVOS = `(\\d{2})(?![\\d.,]*\\d|\\s*(?:%|por\\s+cento|pessoas|${PALAVRA}))`;
 /** Une os centavos ao valor nas várias formas em que a fala chega escrita: "32 vírgula 50", "32 e 50 reais", "32:50 reais". */
 const juntarCentavos = (t, reMoeda) => t
+  .replace(new RegExp(`(?<![\\p{L}\\d])R\\$\\s*(\\d[\\d.,]*)\\s+(?:reais|real)(?!\\p{L})`, 'giu'), '$1 reais')
+  .replace(/(\d,\d{1,2})\s+centavos/gi, '$1')
+  .replace(new RegExp(`(\\d+)\\s+${PALAVRA}\\s+(?:(?:e|com)\\s+)?(\\d{1,2})\\s+centavos`, 'gi'), (_, i, m, c) => `${i},${c.padStart(2, '0')} ${m}`)
+  .replace(new RegExp(`(?<![\\d.,])(\\d+)\\s+${PALAVRA}\\s+(?:e\\s+)?${SO_CENTAVOS}`, 'gi'), '$1,$3 $2')
+  .replace(new RegExp(`(R\\$\\s*\\d+)(?:,?\\s+|\\s+e\\s+)${SO_CENTAVOS}(?!\\s+centavos)`, 'gi'), '$1,$2')
   .replace(/(\d)\s*v[ií]rgula\s*(\d{1,2})(?!\d)/gi, '$1,$2')
   .replace(new RegExp(`(?<![\\d.,])(\\d+)(?:\\s+e\\s+|:)(\\d{2})(?=\\s*(?:(?:de|em)\\s+)?(?:${reMoeda}))`, 'gi'), '$1,$2');
 
@@ -118,7 +126,8 @@ function apelidos(pessoas) {
 export function interpretar(frase, { pessoas, moedas, moedaPadrao, euId }) {
   const avisos = [];
   const reMoeda = regexMoeda(moedas);
-  const limpa = frase.normalize('NFC').replace(/\u00a0/g, ' ').replace(/＄/g, '$').replace(/(?<![\p{L}\d])R\s+\$/giu, 'R$');
+  const limpa = frase.normalize('NFC').replace(/\u00a0/g, ' ').replace(/＄/g, '$').replace(/(?<![\p{L}\d])R\s+\$/giu, 'R$')
+    .replace(/(?<![\p{L}\d])Rs?\s*(?=\d+[.,]\d{1,2}(?!\d))/giu, 'R$ ').replace(/(\d)\s+réis(?!\p{L})|(\d)\s+reis(?!\p{L})/giu, '$1$2 reais');
   const original = juntarCentavos(numerosPorExtenso(limpa, reMoeda), reMoeda)
     .replace(/(?<![\p{L}\d])(?:a\s+)?metade(?![\p{L}\d])/giu, '50%');
   let n = semAcento(original);
@@ -270,6 +279,7 @@ export function interpretar(frase, { pessoas, moedas, moedaPadrao, euId }) {
   // Valor e moeda
   let valor = null;
   let moeda = moedaPadrao;
+  let moedaAusente = null;
   let textoValor = null;
   // "Hotel Real 32 euros": "real" antes do número pode ser nome; só vale com "em" ou "moeda".
   const antes = new RegExp(`(?<![a-z])(?:(?:em|moeda)\\s+(real)\\s+|(?!real${FIM})(${reMoeda})\\s*)(${NUM})`
@@ -279,7 +289,8 @@ export function interpretar(frase, { pessoas, moedas, moedaPadrao, euId }) {
   const comMoeda = (m, textoMoeda, numero) => {
     const { codigo, ausente } = identificarMoeda(textoMoeda, moedas);
     moeda = codigo;
-    if (ausente) avisos.push(`A moeda ${nomeMoeda(ausente)} (${ausente}) não está cadastrada nesta viagem. O gestor pode incluí-la na aba Viagem.`);
+    moedaAusente = ausente ?? null;
+    if (ausente) avisos.unshift(`A moeda ${nomeMoeda(ausente)} (${ausente}) não está cadastrada nesta viagem. O gestor pode incluí-la na aba Viagem.`);
     else if (!moeda) avisos.push(`A moeda “${original.slice(m.index, m.index + m[0].length)}” não está clara ou não está cadastrada na viagem.`);
     textoValor = numero;
     consumir(m.index, m.index + m[0].length);
@@ -318,7 +329,7 @@ export function interpretar(frase, { pessoas, moedas, moedaPadrao, euId }) {
   if (!descricao) avisos.push('Não entendi a descrição.');
 
   return {
-    descricao, valor, moeda, pagadorId, diasAtras,
+    descricao, valor, moeda, moedaAusente, pagadorId, diasAtras,
     divisao: {
       modo: pontos.size ? 'percentual' : 'igual',
       partes: participantes.map((pessoaId) => (pontos.size ? { pessoaId, pontos: pontos.get(pessoaId) ?? null } : { pessoaId })),

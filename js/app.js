@@ -478,6 +478,8 @@ function folhaGasto(gasto, rascunho = null) {
     const moeda = f.moeda.value;
     const valor = D.lerValor(f.valor.value, moeda);
     if (!f.descricao.value.trim()) return 'Escreva a descrição.';
+    const simbolo = D.moedaDoSimbolo(f.valor.value);
+    if (simbolo && !codigos(v).includes(simbolo)) return `${D.nomeMoeda(simbolo)} não está cadastrado nesta viagem. ${souGestor() ? 'Cadastre' : 'Peça ao gestor que cadastre'} na aba Viagem.`;
     if (!valor) return D.casas(moeda) ? 'Valor inválido. Use, por exemplo, 45,90.' : `Valor inválido. ${moeda} não tem centavos.`;
     const temTaxa = moeda !== v.moedaBase && f.taxa.value.trim();
     const taxa = temTaxa ? D.daCotacao(D.lerTaxa(f.taxa.value), v.moedas.find((m) => m.codigo === moeda).invertida) : null;
@@ -532,8 +534,16 @@ function folhaVoz() {
   const continuar = () => {
     const frase = campo.value.trim();
     if (!frase) { erro.textContent = 'Fale ou escreva o gasto.'; return; }
-    const r = interpretar(frase, { pessoas: pessoas(), moedas: codigos(v), moedaPadrao: moedaRecente(v), euId: euId() });
-    folhaGasto(null, { ...r, frase, taxa: null, data: diaRelativo(r.diasAtras) });
+    const abrir = () => {
+      const r = entender();
+      // Moeda falada que a viagem não tem: o gestor informa a cotação agora e o gasto continua de onde estava.
+      if (r.moedaAusente && souGestor() && !recusou) {
+        folhaMoeda(r.moedaAusente, `Você falou em ${D.nomeMoeda(r.moedaAusente)}, que ainda não está cadastrada nesta viagem. Informe a cotação para continuar o gasto.`, (ok) => { recusou = !ok; abrir(); });
+      } else folhaGasto(null, { ...r, frase, taxa: null, data: diaRelativo(r.diasAtras) });
+    };
+    let recusou = false;
+    const entender = () => interpretar(frase, { pessoas: pessoas(), moedas: codigos(viagemAtual()), moedaPadrao: moedaRecente(viagemAtual()), euId: euId() });
+    abrir();
   };
   form.addEventListener('submit', (e) => { e.preventDefault(); continuar(); });
   if (!Reconhecimento) { campo.focus(); return; }
@@ -726,10 +736,11 @@ function folhaCategoria(id) {
   });
 }
 
-function folhaMoeda() {
+/** `aoConcluir(cadastrou)`: usado quando a moeda é pedida no meio de um gasto. */
+function folhaMoeda(sugerida, motivo, aoConcluir) {
   const v = viagemAtual();
-  abrirFolha(h`<form id="f-moeda"><h2 id="folha-titulo">Adicionar moeda</h2>
-    <label class="campo"><span>Moeda</span><select name="moeda">${opcoesMoeda(D.MOEDAS.filter((m) => !codigos(v).includes(m)))}</select></label>
+  abrirFolha(h`<form id="f-moeda"><h2 id="folha-titulo">Adicionar moeda</h2>${motivo && h`<p class="aviso">${motivo}</p>`}
+    <label class="campo"><span>Moeda</span><select name="moeda">${opcoesMoeda(D.MOEDAS.filter((m) => !codigos(v).includes(m)), sugerida)}</select></label>
     <fieldset><legend>Como você tem a cotação?</legend><div class="segmentos">
       <label><input type="radio" name="sentido" value="direta" checked><span></span></label>
       <label><input type="radio" name="sentido" value="invertida"><span></span></label></div></fieldset>
@@ -737,6 +748,7 @@ function folhaMoeda() {
     <p class="suave" id="exemplo-taxa"></p>${rodape('Adicionar')}</form>`);
   const form = $('#f-moeda');
   const f = form.elements;
+  let cadastrou = false;
   const ler = () => ({ codigo: f.moeda.value, invertida: f.sentido.value === 'invertida' });
   const atualizar = (e) => {
     // Quem viaja costuma ver a cotação em reais: "1 EUR = 6,25 BRL".
@@ -757,8 +769,13 @@ function folhaMoeda() {
     const taxa = D.daCotacao(D.lerTaxa(f.taxa.value), ler().invertida);
     if (!taxa) return 'Taxa inválida. Use, por exemplo, 6,25.';
     await alterarViagem({ moedas: [...v.moedas, { ...ler(), taxa }] });
+    cadastrou = true;
     return null;
   });
+  if (aoConcluir) {
+    f.taxa.focus();
+    folha.addEventListener('close', () => aoConcluir(cadastrou), { once: true });
+  }
 }
 
 function folhaViagens() {
@@ -828,7 +845,7 @@ const ACOES = {
   voz: folhaVoz,
   orcamento: ({ id }) => folhaOrcamento(id ? registros.get(id) : null),
   pessoa: ({ id }) => folhaPessoa(id),
-  moeda: folhaMoeda,
+  moeda: () => folhaMoeda(),
   categoria: ({ id }) => folhaCategoria(id),
   async tirarCategoria({ id }) {
     await alterarViagem({ categorias: categoriasDe(viagemAtual()).filter((c) => c.id !== id) });
