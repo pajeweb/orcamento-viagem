@@ -186,6 +186,23 @@ function lerDivisao(form) {
   if (vazias.length === 1 && falta >= 0) vazias[0].pontos = falta;
   return { modo, partes };
 }
+/** Ao digitar percentuais, se falta uma única pessoa para chegar a 100%, ela entra com o resto; sai se deixar de faltar. */
+function completarDivisao(form, e) {
+  if (!e?.target.matches?.('.pct')) return;
+  const linhas = $$('.pessoa', form);
+  const auto = [...linhas].find((l) => l.dataset.auto === '1');
+  if (auto) {
+    auto.dataset.auto = '';
+    if ($('.pct', auto).value.trim() || auto.contains(e.target)) return;
+    $('[type=checkbox]', auto).checked = false;
+  }
+  const fora = [...linhas].filter((l) => !$('[type=checkbox]', l).checked);
+  const { partes } = lerDivisao(form);
+  if (fora.length !== 1 || !partes.length || partes.some((p) => !(p.pontos >= 0)) || partes.reduce((a, p) => a + p.pontos, 0) >= 10000) return;
+  $('.pct', fora[0]).value = '';
+  $('[type=checkbox]', fora[0]).checked = true;
+  fora[0].dataset.auto = '1';
+}
 function erroNaDivisao(d) {
   if (d.partes.some((p) => Number.isNaN(p.pontos))) return 'Há um percentual inválido.';
   if (d.partes.some((p) => p.pontos === null)) return 'Preencha os percentuais dos participantes.';
@@ -429,8 +446,8 @@ function folhaGasto(gasto, rascunho = null) {
   };
   abrirFolha(h`<form id="f-gasto" autocomplete="off"><h2 id="folha-titulo">${consulta ? 'Gasto' : gasto ? 'Alterar gasto' : rascunho ? 'Confira antes de salvar' : 'Novo gasto'}</h2>
     ${rascunho && h`<div class="aviso"><p>“${rascunho.frase}”</p><p><strong id="cada-um"></strong></p>${rascunho.avisos.length > 0 && h`<ul>${rascunho.avisos.map((a) => h`<li>${a}</li>`)}</ul>`}
-      ${!g.moeda && !g.moedaDita && h`<div id="qual-moeda"><p><strong>Em que moeda?</strong> Ela não veio no texto que o Chrome entregou.</p>
-        <div class="acoes">${codigos(v).map((c) => h`<button type="button" class="botao" data-moeda="${c}">${D.nomeMoeda(c)}</button>`)}</div>
+      ${g.valor && !g.moedaDita && codigos(v).length > 1 && h`<div id="qual-moeda"><p>${g.moeda ? h`Considerei <strong>${D.nomeMoeda(g.moeda)}</strong>, porque o Chrome não escreveu a moeda. Se foi outra, toque nela:` : h`<strong>Em que moeda?</strong> O Chrome não escreveu.`}</p>
+        <div class="acoes">${codigos(v).filter((c) => c !== g.moeda).map((c) => h`<button type="button" class="botao" data-moeda="${c}">${D.nomeMoeda(c)}</button>`)}</div>
         ${rascunho.outras?.length > 0 && h`<details><summary>O que o Chrome ouviu</summary><ul>${rascunho.outras.slice(0, 8).map((o) => h`<li>${o}</li>`)}</ul></details>`}</div>`}</div>`}
     <label class="campo"><span>Local ou descrição</span><input name="descricao" required maxlength="100" value="${g.descricao}"></label>
     <label class="campo"><span>Categoria</span><select name="categoria"><option value="">Escolher ao salvar</option>${categoriasDe(v).map((c) => h`<option value="${c.id}">${c.nome}</option>`)}</select></label>
@@ -446,7 +463,7 @@ function folhaGasto(gasto, rascunho = null) {
   const f = form.elements;
   $('#qual-moeda')?.addEventListener('click', (e) => {
     const b = e.target.closest('[data-moeda]');
-    if (b) { f.moeda.value = b.dataset.moeda; atualizar(); }
+    if (b) { f.moeda.value = b.dataset.moeda; atualizar({ target: f.moeda }); }
   });
   // Acompanha o nome digitado até a pessoa escolher por conta própria.
   let escolhida = categoriasDe(v).some((c) => c.id === g.categoriaId);
@@ -474,10 +491,11 @@ function folhaGasto(gasto, rascunho = null) {
       $('#rotulo-taxa-gasto').textContent = `${rotuloCotacao(v, m)}, só neste gasto (opcional)`;
       $('#ajuda-taxa').textContent = valor && taxa ? `Equivale a ${D.formatar(C.converter(v, valor, moeda, v.moedaBase, taxa), v.moedaBase)}.` : '';
     }
+    completarDivisao(form, e);
     const d = lerDivisao(form);
     const partes = valor && !erroNaDivisao(d) ? C.dividir(valor, d) : null;
     mostrarPartes(form, d, partes, moeda);
-    if (moeda) $('#qual-moeda')?.remove();
+    if (moeda && e?.target === f.moeda) $('#qual-moeda')?.remove();
     if (rascunho) $('#cada-um').textContent = partes ? cadaUm(partes, moeda) : '';
   };
   form.addEventListener('input', atualizar);
@@ -668,6 +686,7 @@ function folhaOrcamento(o) {
     return { itens, resto, erro };
   };
   const atualizar = (e) => {
+    completarDivisao(form, e);
     if (e?.target === f.referencia) referencia = f.referencia.value;
     const participantes = lista.filter((p) => $(`#part-${p.id}`).checked);
     if (!participantes.some((p) => p.id === referencia)) referencia = participantes[0]?.id;

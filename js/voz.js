@@ -270,6 +270,10 @@ export function interpretar(frase, { pessoas, moedas, moedaPadrao, euId, outras 
         if (par?.id && s.pontos !== null) pontos.set(par.id, s.pontos);
         else avisos.push('Não entendi de quem é um dos percentuais.');
       });
+      // Falta uma única pessoa: o resto é dela (a tela calcula o percentual em branco).
+      const soma = [...pontos.values()].reduce((x, y) => x + y, 0);
+      const ausentes = pessoas.filter((p) => !participantes?.includes(p.id) && !fora.has(p.id));
+      if (soma < 10000 && ausentes.length === 1 && participantes?.every((id) => pontos.has(id))) participantes = [...participantes, ausentes[0].id];
     }
   }
   if (!participantes) {
@@ -320,7 +324,7 @@ export function interpretar(frase, { pessoas, moedas, moedaPadrao, euId, outras 
         if (r) {
           ({ moeda, moedaAusente, moedaDita } = r);
           if (moedaAusente) avisos.unshift(...r.avisos.filter((a) => a.includes('não está cadastrada')));
-        } else if (moedas.length > 1) moeda = null; // quem usa o app pergunta, em vez de adivinhar
+        } else if (moedas.length > 1) moeda = moedas.includes('BRL') ? 'BRL' : null; // o Chrome em português apaga "reais"; a tela mostra a suposição ou pergunta
         else avisos.push(`Você não disse a moeda; considerei ${moedaPadrao}.`);
       }
     }

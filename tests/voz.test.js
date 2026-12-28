@@ -43,8 +43,8 @@ for (const frase of [
 
 test('o que falta vira aviso, não palpite silencioso', () => {
   const r = interpretar('padaria 12', ctx);
-  assert.deepEqual([r.descricao, r.valor, r.moeda, r.pagadorId], ['Padaria', 1200, null, 'ana']);
-  assert.equal(r.moedaDita, false); // a tela pergunta a moeda
+  assert.deepEqual([r.descricao, r.valor, r.moeda, r.pagadorId], ['Padaria', 1200, 'BRL', 'ana']);
+  assert.equal(r.moedaDita, false); // a tela mostra que a moeda foi suposta
   assert.equal(r.avisos.length, 2);
   const libra = interpretar('pub 20 libras paguei entre todos', ctx);
   assert.equal(libra.moeda, null);
@@ -124,8 +124,18 @@ test('moeda que o Chrome apagou do texto final', () => {
     const r = ler(['restaurante da baixinha 55,48 pago por', o, 'restaurante']);
     assert.deepEqual([r.valor, r.moeda, r.descricao, r.avisos], [5548, 'BRL', 'Restaurante da baixinha', []], o);
   }
-  assert.equal(ler(['restaurante da baixinha 55']).moeda, null);
+  assert.equal(ler(['restaurante da baixinha 55']).moeda, 'BRL');
+  assert.equal(ler([], ['EUR', 'USD']).moeda, null);
   assert.equal(ler([]).moedaDita, false);
   assert.equal(ler([], ['EUR']).moeda, 'EUR');
   assert.equal(ler(['baixinha 55 reais'], ['EUR']).moedaAusente, 'BRL');
+});
+
+test('quando falta uma única pessoa, o resto do percentual é dela', () => {
+  const partes = (f, n) => interpretar(`bar 100 reais pago por Alexandre ${f}`, { pessoas: grupo.slice(0, n), moedas: ['BRL'], moedaPadrao: 'BRL', euId: 'Alexandre' }).divisao.partes.map((p) => p.pontos);
+  assert.deepEqual(partes('53% para Alexandre', 2), [5300, null]);
+  assert.deepEqual(partes('53% para Alexandre', 3), [5300]);
+  assert.deepEqual(partes('50% para Alexandre 25% para João', 3), [5000, 2500, null]);
+  assert.deepEqual(partes('100% para Alexandre', 2), [10000]);
+  assert.deepEqual(partes('60% Alexandre e 40% João', 3), [6000, 4000]);
 });
