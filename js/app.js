@@ -1,6 +1,7 @@
 import * as D from './dinheiro.js';
 import * as C from './calculo.js';
 import { interpretar } from './voz.js';
+import { categoriasDe, inferir } from './categorias.js';
 import { abrirBanco, gerarCopia, lerCopia, migrar, semAcesso } from './dados.js';
 
 // ---------- HTML com escape automático ----------
@@ -39,6 +40,7 @@ const daViagem = (tipo) => ativos(tipo).filter((r) => r.viagemId === viagemId &&
 const semTaxa = () => [...registros.values()].filter((r) => r.viagemId === viagemId && !r.excluido && !temMoeda(r));
 const viagemAtual = () => ativos('viagem').find((v) => v.id === viagemId) ?? null;
 const nome = (id) => registros.get(id)?.nome ?? '?';
+const nomeCategoria = (id) => categoriasDe(viagemAtual()).find((c) => c.id === id)?.nome ?? 'Sem categoria';
 const codigos = (v) => [v.moedaBase, ...v.moedas.map((m) => m.codigo)];
 /** Quem usa este aparelho: preferência local, nunca vai para a cópia. */
 const estaOnline = (v = viagemAtual()) => idsOnline.has(v?.id);
@@ -132,6 +134,7 @@ folha.addEventListener('click', (e) => { if (e.target.closest('[data-fechar]')) 
 /** Liga o envio de um formulário; a função devolve o texto do erro ou nada se deu certo. */
 function aoEnviar(form, acao) {
   let ocupado = false;
+  form.addEventListener('input', () => { $('.erro', form).textContent = ''; });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (ocupado) return;
@@ -252,7 +255,7 @@ function telaGastos(v) {
   }
   const dias = Map.groupBy ? Map.groupBy(gastos, (g) => g.data) : gastos.reduce((m, g) => m.set(g.data, [...(m.get(g.data) ?? []), g]), new Map());
   return [...dias].map(([data, lista]) => h`<section><h2 class="dia">${dataPorExtenso(data)}</h2><ul class="linhas">${lista.map((g) => h`
-    <li><button class="item" data-acao="gasto" data-id="${g.id}"><span>${g.descricao}<br><span class="suave">${nome(g.pagadorId)} pagou, ${quantos(g)}${g.divisao.modo === 'percentual' && h`<br>${cadaUm(C.dividir(g.valor, g.divisao), g.moeda)}`}</span></span>
+    <li><button class="item" data-acao="gasto" data-id="${g.id}"><span>${g.descricao}<br><span class="suave">${nomeCategoria(g.categoriaId)}<br>${nome(g.pagadorId)} pagou, ${quantos(g)}${g.divisao.modo === 'percentual' && h`<br>${cadaUm(C.dividir(g.valor, g.divisao), g.moeda)}`}</span></span>
     <span class="num"><strong>${D.formatar(g.valor, g.moeda)}</strong>${g.moeda !== v.moedaBase
       && h`<br><span class="suave">${D.formatar(C.converter(v, g.valor, g.moeda, v.moedaBase, g.taxa), v.moedaBase)}</span>`}</span></button></li>`)}</ul></section>`);
 }
@@ -298,7 +301,27 @@ function blocoOrcamento(v, o, gastos) {
       ${(l.porMoeda.size > 1 || (l.porMoeda.size > 0 && !l.porMoeda.has(moeda))) && [...l.porMoeda].map(([m, val]) => h`<dt class="suave">em ${m}</dt><dd class="suave">${D.formatar(val, m)}</dd>`)}
       <dt class="suave">Desembolsou (não altera o saldo)</dt><dd class="suave">${D.formatar(l.desembolsado, moeda)}</dd></dl></div>`;
     })}
+    ${blocoCategorias(v, o, gastos, soma('orcado'))}
     ${souGestor() && h`<button class="botao" data-acao="orcamento" data-id="${o.id}">Alterar ${o.nome}</button>`}</section>`;
+}
+
+function blocoCategorias(v, o, gastos, total) {
+  const lista = categoriasDe(v);
+  const limites = new Map((o.categorias ?? []).map((c) => [c.categoriaId, c.valor]));
+  const gasto = C.gastosPorCategoria(v, o, gastos, new Set(lista.map((c) => c.id)));
+  const linhas = [...lista, { id: null, nome: 'Sem categoria' }].filter((c) => limites.has(c.id) || gasto.has(c.id));
+  if (!linhas.length) return '';
+  const livre = total - [...limites.values()].reduce((a, b) => a + b, 0);
+  return h`<div class="por-categoria"><h3>Por categoria</h3>${linhas.map((c) => {
+    const usado = gasto.get(c.id) ?? 0;
+    const limite = limites.get(c.id);
+    const saldo = limite - usado;
+    return h`<div><dl><dt>${c.nome}</dt><dd><strong class="${saldo < 0 && 'negativo'}">${limite === undefined ? D.formatar(usado, o.moeda)
+      : saldo < 0 ? `passou ${D.formatar(-saldo, o.moeda)}` : `restam ${D.formatar(saldo, o.moeda)}`}</strong></dd></dl>
+      ${limite === undefined ? limites.size > 0 && h`<span class="suave">gastos, sem valor reservado</span>`
+        : h`<progress class="${saldo < 0 && 'estourou'}" max="${limite}" value="${Math.min(usado, limite)}" aria-label="Parte usada em ${c.nome}"></progress>
+        <span class="suave">${D.formatar(usado, o.moeda)} de ${D.formatar(limite, o.moeda)}</span>`}</div>`;
+  })}${limites.size > 0 && livre > 0 && h`<p class="suave">Ainda não distribuído entre as categorias: ${D.formatar(livre, o.moeda)}.</p>`}</div>`;
 }
 
 function telaAcerto(v) {
@@ -335,6 +358,8 @@ function telaViagem(v) {
         <input id="taxa-${m.codigo}" data-taxa="${m.codigo}" inputmode="decimal" autocomplete="off" value="${D.cotacaoParaCampo(m.taxa, m.invertida)}" ${!gere && 'disabled'}>
         ${gere && h`<button class="botao curto perigo" data-acao="tirarMoeda" data-id="${m.codigo}" aria-label="Remover ${m.codigo}">Remover</button>`}</div>`)}
       ${gere && h`<button class="botao" data-acao="moeda">Adicionar moeda</button>`}</section>
+    <section><h2>Categorias</h2><ul class="linhas">${categoriasDe(v).map((c) => h`<li><button class="item" data-acao="categoria" data-id="${c.id}" ${!gere && 'disabled'}><span>${c.nome}</span><span class="suave">${gere && 'Editar'}</span></button></li>`)}</ul>
+      ${gere && h`<button class="botao" data-acao="categoria">Adicionar categoria</button>`}</section>
     <section><h2>Pessoas</h2><ul class="linhas">${lista.map((p) => h`<li><button class="item" data-acao="pessoa" data-id="${p.id}" ${!gere && 'disabled'}><span>${p.nome}${estaOnline(v) && h`<br><span class="suave">${emails[p.id] ?? 'Sem acesso: falta o e-mail'}</span>`}</span>
         <span class="suave">${p.id === euId() ? 'Você' : gere && 'Editar'}</span></button></li>`)}</ul>
       ${gere && h`<button class="botao" data-acao="pessoa">Adicionar pessoa</button>`}
@@ -397,6 +422,7 @@ function folhaGasto(gasto, rascunho = null) {
   abrirFolha(h`<form id="f-gasto" autocomplete="off"><h2 id="folha-titulo">${consulta ? 'Gasto' : gasto ? 'Alterar gasto' : rascunho ? 'Confira antes de salvar' : 'Novo gasto'}</h2>
     ${rascunho && h`<div class="aviso"><p>“${rascunho.frase}”</p><p><strong id="cada-um"></strong></p>${rascunho.avisos.length > 0 && h`<ul>${rascunho.avisos.map((a) => h`<li>${a}</li>`)}</ul>`}</div>`}
     <label class="campo"><span>Local ou descrição</span><input name="descricao" required maxlength="100" value="${g.descricao}"></label>
+    <label class="campo"><span>Categoria</span><select name="categoria"><option value="">Escolher ao salvar</option>${categoriasDe(v).map((c) => h`<option value="${c.id}">${c.nome}</option>`)}</select></label>
     <div class="par"><label class="campo"><span>Valor</span><input name="valor" required inputmode="decimal" value="${g.valor ? D.paraCampo(g.valor, g.moeda ?? v.moedaBase) : ''}"></label>
     <label class="campo"><span>Moeda</span><select name="moeda" required>${!g.moeda && h`<option value="">Escolha</option>`}${opcoesMoeda(codigos(v), g.moeda)}</select></label></div>
     <label class="campo" id="campo-taxa"><span id="rotulo-taxa-gasto"></span><input name="taxa" inputmode="decimal" value="${g.taxa ? D.cotacaoParaCampo(g.taxa, v.moedas.find((m) => m.codigo === g.moeda)?.invertida) : ''}"><span class="suave" id="ajuda-taxa"></span></label>
@@ -407,7 +433,18 @@ function folhaGasto(gasto, rascunho = null) {
       : rodape('Salvar', gasto && h`<button type="button" class="botao perigo" data-acao="excluir" data-id="${gasto.id}">Excluir</button>`)}</form>`);
   const form = $('#f-gasto');
   const f = form.elements;
-  const atualizar = () => {
+  // Acompanha o nome digitado até a pessoa escolher por conta própria.
+  let escolhida = categoriasDe(v).some((c) => c.id === g.categoriaId);
+  const deduzir = () => {
+    const anteriores = daViagem('gasto').filter((x) => x.id !== gasto?.id).sort((a, b) => b.criadoEm - a.criadoEm);
+    if (!escolhida) f.categoria.value = inferir(f.descricao.value, categoriasDe(v), anteriores) ?? '';
+  };
+  if (escolhida) f.categoria.value = g.categoriaId;
+  else if (!consulta) deduzir();
+  if (consulta && !escolhida) f.categoria.options[0].textContent = 'Sem categoria';
+  const atualizar = (e) => {
+    if (e?.target === f.categoria) escolhida = Boolean(f.categoria.value);
+    if (e?.target === f.descricao) deduzir();
     const moeda = f.moeda.value;
     const estrangeira = Boolean(moeda) && moeda !== v.moedaBase;
     $('#campo-taxa').hidden = !estrangeira;
@@ -439,12 +476,33 @@ function folhaGasto(gasto, rascunho = null) {
     const divisao = lerDivisao(form);
     const erro = erroNaDivisao(divisao);
     if (erro) return erro;
+    const categoriaId = f.categoria.value || await perguntarCategoria(f.descricao.value.trim());
+    if (!categoriaId) return 'Escolha a categoria para salvar.';
+    f.categoria.value = categoriaId;
+    escolhida = true;
     await gravar({
-      ...(gasto ?? { tipo: 'gasto', viagemId }), descricao: f.descricao.value.trim(), valor, moeda, taxa,
+      ...(gasto ?? { tipo: 'gasto', viagemId }), categoriaId, descricao: f.descricao.value.trim(), valor, moeda, taxa,
       data: f.data.value, pagadorId: f.pagador.value, divisao,
     });
     recado(gasto ? 'Gasto alterado.' : 'Gasto salvo.');
     return null;
+  });
+}
+
+/** Último passo antes de salvar, quando o nome não basta para saber a categoria. */
+function perguntarCategoria(descricao) {
+  const janela = $('#escolha');
+  janela.innerHTML = h`<h2 id="escolha-titulo">Qual é a categoria?</h2><p>${descricao}</p>
+    <div class="grade">${categoriasDe(viagemAtual()).map((c) => h`<button class="botao" value="${c.id}">${c.nome}</button>`)}</div>
+    <button class="botao" value="">Voltar</button>`;
+  return new Promise((ok) => {
+    let resposta = null;
+    janela.onclick = (e) => {
+      const botao = e.target.closest('button');
+      if (botao) { resposta = botao.value || null; janela.close(); }
+    };
+    janela.onclose = () => { janela.innerHTML = ''; ok(resposta); };
+    janela.showModal();
   });
 }
 
@@ -539,6 +597,13 @@ function folhaOrcamento(o) {
     <div class="par"><label class="campo"><span>Valor dessa pessoa</span><input name="valor" required inputmode="decimal" value="${o ? D.paraCampo(o.valorReferencia, o.moeda) : ''}"></label>
     <label class="campo"><span>Moeda</span><select name="moeda">${opcoesMoeda(codigos(v), o?.moeda ?? v.moedaBase)}</select></label></div>
     <p id="total-orc"></p>
+    <details ${o?.categorias?.length > 0 && 'open'}><summary>Dividir o total por categoria (opcional)</summary>
+      <p class="suave">Digite um valor ou um percentual do total, como “20%”. Deixe em branco o que não quiser limitar.</p>
+      ${categoriasDe(v).map((c) => {
+        const valor = o?.categorias?.find((x) => x.categoriaId === c.id)?.valor;
+        return h`<div class="fatia" data-categoria="${c.id}"><label for="cat-${c.id}">${c.nome}</label>
+          <input id="cat-${c.id}" autocomplete="off" value="${valor ? D.paraCampo(valor, o.moeda) : ''}"><output></output></div>`;
+      })}<p id="resto-orc"></p></details>
     ${rodape('Salvar', o && h`<button type="button" class="botao perigo" data-acao="excluir" data-id="${o.id}">Excluir</button>`)}</form>`);
   const form = $('#f-orc');
   const f = form.elements;
@@ -552,6 +617,23 @@ function folhaOrcamento(o) {
         : !valorReferencia ? 'Informe um valor válido.' : null);
     return { erro, orcamento: { moeda: f.moeda.value, divisao, referenciaId: f.referencia.value, valorReferencia } };
   };
+  /** Lê a divisão do total por categoria. */
+  const lerCategorias = (total, moeda) => {
+    const itens = [];
+    let erro = null;
+    for (const l of $$('.fatia', form)) {
+      const t = $('input', l).value.trim();
+      const pontos = t.endsWith('%') ? D.lerPercentual(t.slice(0, -1).trim()) : null;
+      const valor = pontos ? Math.round((total * pontos) / 10000) : t.endsWith('%') ? null : D.lerValor(t, moeda);
+      const zero = /^0*([.,]0*)?%?$/.test(t.replace(/\s/g, ''));
+      if (valor) itens.push({ categoriaId: l.dataset.categoria, valor });
+      else if (!zero) erro ??= `Valor inválido em ${nomeCategoria(l.dataset.categoria)}.`;
+      $('output', l).textContent = !valor ? '' : t.endsWith('%') ? D.formatar(valor, moeda) : D.formatarPercentual(Math.round((valor * 10000) / total));
+    }
+    const resto = total - itens.reduce((a, c) => a + c.valor, 0);
+    if (resto < 0) erro ??= `As categorias passam do total em ${D.formatar(-resto, moeda)}.`;
+    return { itens, resto, erro };
+  };
   const atualizar = (e) => {
     if (e?.target === f.referencia) referencia = f.referencia.value;
     const participantes = lista.filter((p) => $(`#part-${p.id}`).checked);
@@ -561,6 +643,9 @@ function folhaOrcamento(o) {
     const r = erro ? null : C.calcularOrcamento(orcamento);
     mostrarPartes(form, orcamento.divisao, r?.porPessoa, orcamento.moeda);
     $('#total-orc').innerHTML = r ? h`Total: <strong>${D.formatar(r.total, orcamento.moeda)}</strong>` : '';
+    const c = r && lerCategorias(r.total, orcamento.moeda);
+    $('#resto-orc').textContent = !c ? 'Preencha antes o valor do orçamento.' : c.erro ?? `Falta distribuir: ${D.formatar(c.resto, orcamento.moeda)}.`;
+    $('#resto-orc').classList.toggle('negativo', Boolean(c?.erro));
   };
   form.addEventListener('input', atualizar);
   atualizar();
@@ -570,8 +655,10 @@ function folhaOrcamento(o) {
     if (!n) return 'Dê um nome ao orçamento.';
     if (erro) return erro;
     const repetida = orcamento.divisao.partes.find((p) => emOutroOrcamento(o?.id).has(p.pessoaId));
+    const categorias = lerCategorias(C.calcularOrcamento(orcamento).total, orcamento.moeda);
+    if (categorias.erro) return categorias.erro;
     if (repetida) return `${nome(repetida.pessoaId)} já está em outro orçamento. Desmarque aqui ou tire do outro.`;
-    await gravar({ ...(o ?? { tipo: 'orcamento', viagemId }), nome: n, ...orcamento });
+    await gravar({ ...(o ?? { tipo: 'orcamento', viagemId }), nome: n, ...orcamento, categorias: categorias.itens });
     return null;
   });
 }
@@ -606,6 +693,26 @@ function folhaPessoa(id) {
     if (email && email !== emailAtual && v.vinculos[email]) return `Este e-mail já é de ${nome(v.vinculos[email])}.`;
     const [salva] = await gravar({ ...(p ?? { tipo: 'pessoa', viagemId }), nome: n });
     if (email !== (emailAtual ?? '')) await vincular(salva.id, email);
+    return null;
+  });
+}
+
+function folhaCategoria(id) {
+  const v = viagemAtual();
+  const lista = categoriasDe(v);
+  const c = lista.find((x) => x.id === id);
+  // Conta também o que foi excluído: "Desfazer" pode trazer de volta.
+  const emUso = [...registros.values()].some((r) => r.viagemId === viagemId && (r.categoriaId === id || r.categorias?.some((x) => x.categoriaId === id)));
+  abrirFolha(h`<form id="f-categoria"><h2 id="folha-titulo">${c ? 'Editar categoria' : 'Adicionar categoria'}</h2>
+    <label class="campo"><span>Nome</span><input name="nome" required maxlength="40" autocomplete="off" value="${c?.nome}"></label>
+    ${c && (emUso || lista.length < 2) && h`<p class="suave">Não pode ser excluída, porque já foi usada em gastos ou no orçamento, ou é a única.</p>`}
+    ${rodape('Salvar', c && !emUso && lista.length > 1 && h`<button type="button" class="botao perigo" data-acao="tirarCategoria" data-id="${id}">Excluir</button>`)}</form>`);
+  const form = $('#f-categoria');
+  aoEnviar(form, async () => {
+    const n = form.elements.nome.value.trim();
+    if (!n) return 'Escreva o nome.';
+    if (repetido([n, ...lista.filter((x) => x.id !== id).map((x) => x.nome)])) return 'Já existe uma categoria com esse nome.';
+    await alterarViagem({ categorias: c ? lista.map((x) => (x.id === id ? { ...x, nome: n } : x)) : [...lista, { id: crypto.randomUUID(), nome: n }] });
     return null;
   });
 }
@@ -713,6 +820,12 @@ const ACOES = {
   orcamento: ({ id }) => folhaOrcamento(id ? registros.get(id) : null),
   pessoa: ({ id }) => folhaPessoa(id),
   moeda: folhaMoeda,
+  categoria: ({ id }) => folhaCategoria(id),
+  async tirarCategoria({ id }) {
+    await alterarViagem({ categorias: categoriasDe(viagemAtual()).filter((c) => c.id !== id) });
+    folha.close();
+    desenhar();
+  },
   viagens: folhaViagens,
   renomear: folhaRenomear,
   exportar,

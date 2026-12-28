@@ -7,6 +7,7 @@ App web instalável (PWA) para controlar o orçamento e os gastos de uma viagem 
 - **Orçamentos** por subgrupo: uma viagem pode ter vários, todos alimentados pelos mesmos gastos, e cada pessoa participa de um só. Em cada um, define-se o percentual de cada pessoa e o valor de uma; o app calcula o das demais.
 - **Gastos** com qualquer parte do grupo, em partes iguais ou por percentual, digitados ou falados.
 - **Saldo** atualizado a cada gasto. O que reduz o saldo é a parte que cabe à pessoa, não o que ela desembolsou.
+- **Categorias** deduzidas pelo nome do lugar (“Bar do Peixe” → Bar) ou por escolha anterior; se não der, o app pergunta antes de salvar. O total de cada orçamento pode ser dividido entre elas.
 - **Várias moedas**, com totais por moeda e unificados. Há uma taxa padrão por moeda, que pode ser trocada em um gasto específico. A cotação pode ser digitada nos dois sentidos (1 BRL em EUR ou 1 EUR em BRL).
 - **Acerto** com poucas transferências, unificado ou por moeda, e registro do que já foi pago.
 
@@ -49,6 +50,7 @@ npm run versao   # obrigatório após mudar qualquer arquivo do app; sem isso os
 | `js/dinheiro.js` | Moedas, leitura e formatação de valores (inteiros, em centavos) |
 | `js/calculo.js` | Regras de orçamento, divisão, conversão e acerto |
 | `js/voz.js` | Transforma a frase em rascunho de gasto |
+| `js/categorias.js` | Categorias e dedução pelo nome |
 | `js/dados.js` | Armazenamento, cópia e junção de dados |
 | `js/nuvem.js` | Login e viagens compartilhadas |
 | `js/app.js` | Telas |

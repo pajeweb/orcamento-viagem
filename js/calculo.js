@@ -99,6 +99,23 @@ export function saldosOrcamento(viagem, orc, gastos) {
   return [...linhas.values()].map((l) => ({ ...l, saldo: l.orcado - l.gasto }));
 }
 
+/**
+ * Quanto o subgrupo do orçamento já gastou em cada categoria (só a parte que lhe cabe), na moeda do orçamento.
+ * `conhecidas`: ids válidos; o resto entra em null, "sem categoria". → Map categoriaId → valor
+ */
+export function gastosPorCategoria(viagem, orc, gastos, conhecidas) {
+  const doOrcamento = new Set(orc.divisao.partes.map((p) => p.pessoaId));
+  const porCategoria = new Map();
+  for (const g of gastos) {
+    let soma = 0;
+    for (const [id, parte] of dividir(converter(viagem, g.valor, g.moeda, orc.moeda, g.taxa), g.divisao)) {
+      if (doOrcamento.has(id)) soma += parte;
+    }
+    if (soma) somar(porCategoria, conhecidas.has(g.categoriaId) ? g.categoriaId : null, soma);
+  }
+  return porCategoria;
+}
+
 /** Poucas transferências: o maior devedor paga ao maior credor até zerar (no máximo n − 1). */
 export function transferencias(saldos) {
   const lista = [...saldos].map(([id, valor]) => ({ id, valor }));

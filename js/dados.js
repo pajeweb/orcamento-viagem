@@ -2,6 +2,7 @@
 // é o que permite, no futuro, sincronizar vários celulares trocando só este arquivo.
 import { MOEDAS, VALOR_MAXIMO } from './dinheiro.js';
 import { erroDivisao } from './calculo.js';
+import { categoriasDe } from './categorias.js';
 
 const FORMATO = 'orcamento-viagem';
 
@@ -29,7 +30,13 @@ export function mesclar(locais, recebidos) {
     if (nova.tipo !== 'viagem') { mapa.set(r.id, nova); continue; }
     // Uma moeda cadastrada só no outro aparelho pode estar em uso nos gastos de lá: não pode sumir.
     const faltam = velha.moedas.filter((m) => !nova.moedas.some((x) => x.codigo === m.codigo));
-    mapa.set(r.id, faltam.length ? { ...nova, moedas: [...nova.moedas, ...faltam] } : nova);
+    const junta = faltam.length ? { ...nova, moedas: [...nova.moedas, ...faltam] } : { ...nova };
+    // O mesmo vale para categorias criadas no outro aparelho.
+    if (velha.categorias) {
+      const atuais = categoriasDe(nova);
+      junta.categorias = [...atuais, ...velha.categorias.filter((c) => !atuais.some((x) => x.id === c.id))];
+    }
+    mapa.set(r.id, junta);
   }
   return [...mapa.values()];
 }
@@ -47,13 +54,17 @@ const divisaoValida = (d) => ['igual', 'percentual'].includes(d?.modo) && Array.
     && (d.modo === 'igual' || (Number.isInteger(p.pontos) && p.pontos >= 0 && p.pontos <= 10000)))
   && erroDivisao(d) === null;
 
+const listaValida = (l, item) => l === undefined || (Array.isArray(l) && l.length <= 100 && l.every(item));
 const VALIDAR = {
   viagem: (r) => texto(r.nome) && moedaValida(r.moedaBase) && ['unificado', 'porMoeda'].includes(r.modoAcerto)
-    && Array.isArray(r.moedas) && r.moedas.every((m) => moedaValida(m?.codigo) && taxaValida(m.taxa)),
+    && Array.isArray(r.moedas) && r.moedas.every((m) => moedaValida(m?.codigo) && taxaValida(m.taxa))
+    && listaValida(r.categorias, (c) => texto(c?.id) && texto(c.nome)),
   orcamento: (r) => texto(r.viagemId) && texto(r.nome) && moedaValida(r.moeda) && divisaoValida(r.divisao) && inteiro(r.valorReferencia)
-    && r.divisao.partes.some((p) => p.pessoaId === r.referenciaId && (r.divisao.modo === 'igual' || p.pontos > 0)),
+    && r.divisao.partes.some((p) => p.pessoaId === r.referenciaId && (r.divisao.modo === 'igual' || p.pontos > 0))
+    && listaValida(r.categorias, (c) => texto(c?.categoriaId) && inteiro(c.valor)),
   pessoa: (r) => texto(r.viagemId) && texto(r.nome),
   gasto: (r) => texto(r.viagemId) && texto(r.descricao) && inteiro(r.valor) && moedaValida(r.moeda)
+    && (r.categoriaId === undefined || r.categoriaId === null || texto(r.categoriaId))
     && (r.taxa === null || taxaValida(r.taxa)) && dataValida(r.data) && texto(r.pagadorId) && divisaoValida(r.divisao),
   pagamento: (r) => texto(r.viagemId) && texto(r.de) && texto(r.para) && inteiro(r.valor) && moedaValida(r.moeda) && dataValida(r.data),
 };

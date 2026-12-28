@@ -92,6 +92,14 @@ fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: 8px; }
 .pessoa label { display: flex; align-items: center; gap: 10px; min-height: 48px; overflow-wrap: anywhere; }
 .pessoa output { text-align: right; font-size: 14px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 input[type=checkbox] { flex: none; width: 24px; height: 24px; accent-color: var(--acao); }
+.grade { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-block: 16px; }
+.grade .botao { min-height: 56px; overflow-wrap: anywhere; }
+.por-categoria { display: grid; gap: 14px; padding-top: 16px; border-top: 3px solid var(--placa); }
+.por-categoria progress { height: 10px; }
+.fatia { display: grid; grid-template-columns: 1fr 104px 92px; gap: 10px; align-items: center; min-height: 54px; border-bottom: 1px solid var(--linha); }
+.fatia label { overflow-wrap: anywhere; }
+.fatia output { text-align: right; overflow-wrap: anywhere; font-size: 14px; }
+summary { min-height: 44px; align-content: center; cursor: pointer; font-weight: 600; color: var(--acao); }
 .rodape { position: sticky; bottom: calc(-20px - env(safe-area-inset-bottom)); display: flex; flex-wrap: wrap; gap: 10px; padding-block: 12px; background: var(--fundo); }
 .rodape .cheio { flex: 1; }
 .moeda { display: grid; grid-template-columns: 1fr 110px auto; gap: 10px; align-items: center; padding-block: 8px; }
