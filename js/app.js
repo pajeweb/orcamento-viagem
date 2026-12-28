@@ -365,8 +365,8 @@ function telaViagem(v) {
       ${gere && h`<button class="botao" data-acao="pessoa">Adicionar pessoa</button>`}
       ${!estaOnline(v) && h`<label class="campo"><span>Quem é você neste celular</span><select id="eu"><option value="">Não informado</option>${opcoesPessoa(lista, euId())}</select>
       <span class="suave">Assim o app entende “eu paguei” no lançamento por voz.</span></label>`}</section>
-    <section><h2>Cópia dos dados</h2>
-      ${estaOnline(v) ? h`<p>A cópia contém o que você vê nesta viagem. Quem a receber verá também os orçamentos incluídos nela.</p>`
+    <section><h2>${estaOnline(v) ? 'Cópia de segurança (opcional)' : 'Cópia dos dados'}</h2>
+      ${estaOnline(v) ? h`<p>Não é preciso exportar para sincronizar. A cópia contém o que você vê nesta viagem. Quem a receber verá também os orçamentos incluídos nela.</p>`
         : h`<p>Esta viagem fica só neste celular. Exporte uma cópia de vez em quando: limpar os dados do navegador apaga tudo.</p>
       <p class="suave">Outra pessoa também pode importar a sua cópia; o app junta os lançamentos dos dois.</p>`}
       <div class="acoes"><button class="botao cheio" data-acao="exportar">Exportar cópia</button><button class="botao" data-acao="importar">Importar cópia</button></div></section>
@@ -378,6 +378,7 @@ function blocoOnline(v) {
   if (estaOnline(v)) {
     const gestor = v.gestorUid === usuario.uid ? 'você' : nome(v.gestorPessoaId);
     return h`<section><h2>Viagem compartilhada</h2><p>Gestor: ${gestor}. Você entrou como ${usuario.email}.</p>
+      <p>Tudo sincroniza sozinho entre os celulares do grupo. O que for lançado sem internet é enviado quando a conexão voltar.</p>
       ${souGestor(v) && h`<p class="suave">Para dar acesso a alguém, toque no nome em Pessoas, informe o e-mail da conta Google e envie o endereço do app.</p>`}
       <button class="botao" data-acao="sair">Sair da conta</button></section>`;
   }

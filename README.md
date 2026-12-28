@@ -35,6 +35,10 @@ Quem garante isso é o servidor, pelas regras de `firestore.rules`. Mudou o arqu
 - **Viagem compartilhada:** no Firestore (Firebase, do Google), com cópia no aparelho para uso sem internet. Os participantes veem os e-mails uns dos outros.
 - **Voz:** quem converte o áudio em texto é o serviço do navegador (no Chrome, o do Google).
 
+## Endereço curto
+
+`atalho/` cria um endereço `NOME.web.app` que só redireciona para o app. No [Cloud Shell](https://shell.cloud.google.com), com a conta dona do projeto Firebase: `bash atalho/criar.sh NOME`. Só precisa ser feito uma vez.
+
 ## Desenvolvimento
 
 Sem etapa de compilação.
