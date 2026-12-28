@@ -103,7 +103,8 @@ function apelidos(pessoas) {
 export function interpretar(frase, { pessoas, moedas, moedaPadrao, euId }) {
   const avisos = [];
   const reMoeda = regexMoeda(moedas);
-  const original = numerosPorExtenso(frase.normalize('NFC'), reMoeda);
+  const original = numerosPorExtenso(frase.normalize('NFC'), reMoeda)
+    .replace(/(?<![\p{L}\d])(?:a\s+)?metade(?![\p{L}\d])/giu, '50%');
   let n = semAcento(original);
   const usado = new Array(original.length).fill(false);
   const consumir = (ini, fim) => {
@@ -164,10 +165,16 @@ export function interpretar(frase, { pessoas, moedas, moedaPadrao, euId }) {
 
   // Participantes e percentuais
   const pct = `${NUM}\\s*(?:%|por\\s+cento)`;
-  const quem = `(?:${reNome}|todos|todas|todo\\s+mundo|eu|mim|nos)${FIM}`;
-  const inicioDivisao = achar(`(?:(?:dividid[oa]s?|dividir|divide|dividindo|rachad[oa]s?|rachar|rachando)${FIM}|entre${FIM}`
-    + `|(?:so|somente|apenas)\\s+(?:(?:para|pra|entre)\\s+)?${artigo}(?=${quem})|(?:para|pra)\\s+${artigo}(?=${quem})`
-    + `|(?=(?:${reNome})\\s*:?\\s*(?:com\\s+)?${pct})|(?=${pct}\\s+(?:(?:para|pra|da|do|de)\\s+)?${artigo}(?:${quem})))`);
+  const quem = `(?:${reNome}|todos|todas|todo\\s+mundo|eu|mim|meu|minha|nos)${FIM}`;
+  const prep = '(?:para|pra|pras|pro|pros|da|do|de|ao)';
+  const cada = achar(`${pct}\\s+(?:${prep}\\s+)?cada(?:\\s+uma?)?${FIM}`);
+  if (cada) consumir(cada.index, cada.index + cada[0].length);
+  // “Para” vem por último: pode ser parte do nome (“presente para Maria, dividido entre…”).
+  const inicioDivisao = achar(`(?:(?:dividid[oa]s?|dividir|divide|dividindo|rachad[oa]s?|rachar|rachando)${FIM}|entre${FIM}(?=\\s+${artigo}(?:${quem}|\\d|${pct}))`
+    + `|(?:so|somente|apenas)\\s+(?:(?:para|pra|entre)\\s+)?${artigo}(?=${quem})`
+    + `|(?=(?:${reNome})\\s*:?\\s*(?:com\\s+)?${pct})|(?=${pct}\\s+(?:${prep}\\s+)?${artigo}(?:${quem})))`)
+    ?? achar(`(?:para|pra|pras|pro|pros)\\s+${artigo}(?=${quem})`)
+    ?? achar(`entre${FIM}`);
   let participantes = null;
   const pontos = new Map();
   if (inicioDivisao) {
@@ -183,11 +190,11 @@ export function interpretar(frase, { pessoas, moedas, moedaPadrao, euId }) {
       ['pct', new RegExp(pct, 'y')],
       ['nome', new RegExp(`(?:${reNome})${FIM}`, 'y')],
       ['todos', new RegExp(`(?:todos|todas|todo\\s+mundo|nos)(?:\\s+(?:nos|do\\s+grupo))?${FIM}`, 'y')],
-      ['eu', new RegExp(`(?:eu|mim)${FIM}`, 'y')],
+      ['eu', new RegExp(`(?:eu|mim|meu|minha)${FIM}`, 'y')],
       ['menos', new RegExp(`(?:menos|exceto|fora)${FIM}`, 'y')],
       ['igual', new RegExp(`(?:igualmente|(?:em\\s+)?partes\\s+iguais|por\\s+igual|igual)${FIM}`, 'y')],
       ['pessoas', new RegExp(`(\\d+)(?:\\s+pessoas)?${FIM}(?!\\s*(?:${reMoeda}))(?![.,]\\d)`, 'y')],
-      ['liga', new RegExp(`(?:entre|para|pra|por|em|com|e|de|da|do|a|o|so|somente|apenas)${FIM}`, 'y')],
+      ['liga', new RegExp(`(?:entre|para|pra|pras|pro|pros|por|em|com|e|de|da|do|ao|a|o|so|somente|apenas)${FIM}`, 'y')],
     ];
     laco: while (pos < n.length) {
       for (const [tipo, re] of tokens) {
@@ -275,7 +282,7 @@ export function interpretar(frase, { pessoas, moedas, moedaPadrao, euId }) {
   // O que sobrou é a descrição
   const sobra = original.split('').map((c, i) => (usado[i] ? ' ' : c)).join('');
   const vazias = /^(?:gastei|gasto|gastamos|gastou|lancar|lanca|anota|anotar|registrar|registra|custou|deu|foi|valor|de|do|da|dos|das|com|no|na|nos|nas|em|e|por|para|pra|o|a|os|as|que)$/;
-  const palavras = sobra.replace(/[,;.:!?]+/g, ' ').split(/\s+/).filter(Boolean);
+  const palavras = sobra.replace(/[,;.:!?]+/g, ' ').split(/\s+/).filter((p) => p && !/^(?:gastei|gastamos|custou)$/i.test(p));
   while (palavras.length && vazias.test(semAcento(palavras[0]))) palavras.shift();
   while (palavras.length && vazias.test(semAcento(palavras.at(-1)))) palavras.pop();
   const texto = palavras.join(' ');

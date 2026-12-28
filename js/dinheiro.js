@@ -47,6 +47,14 @@ export function lerTaxa(texto) {
   return taxa > 0 && Number.isFinite(taxa) ? taxa : null;
 }
 
+/**
+ * A taxa é guardada sempre como "1 unidade da moeda vale X na principal". Quando a cotação usual é ao contrário
+ * (viagem em euro, "1 EUR = 6,25 BRL"), `invertida` muda só o que se digita e o que se lê.
+ */
+export const daCotacao = (cotacao, invertida) => (cotacao && invertida ? 1 / cotacao : cotacao);
+export const cotacaoParaCampo = (taxa, invertida) => (invertida ? 1 / taxa : taxa)
+  .toLocaleString('pt-BR', { useGrouping: false, maximumSignificantDigits: 10 });
+
 /** Percentual com até duas casas → centésimos de ponto percentual (100% = 10000). */
 export function lerPercentual(texto) {
   const t = normalizar(texto, false);

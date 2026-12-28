@@ -54,3 +54,24 @@ test('o que falta vira aviso, não palpite silencioso', () => {
   assert.equal(interpretar('', ctx).valor, null);
   assert.equal(interpretar('🍕 pizza 20 euros paguei entre todos', ctx).valor, 2000);
 });
+
+const grupo = ['Alexandre', 'João', 'Maria', 'Pedro'].map((nome) => ({ id: nome, nome }));
+const P50 = 'Alexandre:5000 João:2500 Maria:2500';
+for (const [frase, descricao, partes] of [
+  ['Bar do Peixe, R$100, pago por Alexandre, 50% para Alexandre, 25% para João, 25% para Maria', 'Bar do Peixe', P50],
+  ['Bar do Peixe cem reais pago por Alexandre cinquenta por cento para Alexandre vinte e cinco por cento para João vinte e cinco por cento para Maria', 'Bar do Peixe', P50],
+  ['Bar do Peixe R$ 100 pago pelo Alexandre 50 por cento pro Alexandre 25 por cento pro João 25 por cento pra Maria', 'Bar do Peixe', P50],
+  ['Bar do Peixe R$ 100 Alexandre pagou metade para Alexandre 25% João 25% Maria', 'Bar do Peixe', P50],
+  ['no Bar do Peixe gastei R$ 100,00 paguei eu, 50% meu, 25% do João e 25% da Maria', 'Bar do Peixe', P50],
+  ['Bar do João R$ 100 pago por Alexandre metade para Alexandre e metade para Maria', 'Bar do João', 'Alexandre:5000 Maria:5000'],
+  ['Presente para Maria R$ 100 paguei 50% João e 50% Pedro', 'Presente para Maria', 'João:5000 Pedro:5000'],
+  ['Presente para Maria R$ 100 paguei dividido entre João e Pedro', 'Presente para Maria', 'João: Pedro:'],
+  ['Padaria Pão para Todos 100 reais paguei entre Pedro e Maria', 'Padaria Pão para Todos', 'Pedro: Maria:'],
+  ['Bar do Peixe R$ 100 paguei para João e Maria 50% cada um', 'Bar do Peixe', 'João: Maria:'],
+]) {
+  test(frase, () => {
+    const r = interpretar(frase, { pessoas: grupo, moedas: ['EUR', 'BRL'], moedaPadrao: 'EUR', euId: 'Alexandre' });
+    assert.deepEqual([r.descricao, r.valor, r.moeda, r.pagadorId, r.divisao.partes.map((p) => `${p.pessoaId}:${p.pontos ?? ''}`).join(' '), r.avisos],
+      [descricao, 10000, 'BRL', 'Alexandre', partes, []]);
+  });
+}

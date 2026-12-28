@@ -252,10 +252,12 @@ function telaGastos(v) {
   }
   const dias = Map.groupBy ? Map.groupBy(gastos, (g) => g.data) : gastos.reduce((m, g) => m.set(g.data, [...(m.get(g.data) ?? []), g]), new Map());
   return [...dias].map(([data, lista]) => h`<section><h2 class="dia">${dataPorExtenso(data)}</h2><ul class="linhas">${lista.map((g) => h`
-    <li><button class="item" data-acao="gasto" data-id="${g.id}"><span>${g.descricao}<br><span class="suave">${nome(g.pagadorId)} pagou, ${quantos(g)}</span></span>
+    <li><button class="item" data-acao="gasto" data-id="${g.id}"><span>${g.descricao}<br><span class="suave">${nome(g.pagadorId)} pagou, ${quantos(g)}${g.divisao.modo === 'percentual' && h`<br>${cadaUm(C.dividir(g.valor, g.divisao), g.moeda)}`}</span></span>
     <span class="num"><strong>${D.formatar(g.valor, g.moeda)}</strong>${g.moeda !== v.moedaBase
       && h`<br><span class="suave">${D.formatar(C.converter(v, g.valor, g.moeda, v.moedaBase, g.taxa), v.moedaBase)}</span>`}</span></button></li>`)}</ul></section>`);
 }
+/** "Alexandre R$ 50,00, João R$ 25,00" */
+const cadaUm = (partes, moeda) => [...partes].filter(([, valor]) => valor > 0).map(([id, valor]) => `${nome(id)} ${D.formatar(valor, moeda)}`).join(' · ');
 function quantos(g) {
   const partes = g.divisao.partes.filter((p) => g.divisao.modo === 'igual' || p.pontos > 0);
   if (partes.length === 1) return `só para ${nome(partes[0].pessoaId)}`;
@@ -328,8 +330,9 @@ function telaViagem(v) {
   const emails = Object.fromEntries(Object.entries(v.vinculos ?? {}).map(([e, id]) => [id, e]));
   return h`${blocoOnline(v)}<section><h2>Moedas e taxas</h2>
       <p class="suave">Principal: ${v.moedaBase}. Mudar uma taxa recalcula todos os gastos nessa moeda, menos os que têm taxa própria.</p>
-      ${v.moedas.map((m) => h`<div class="moeda"><label for="taxa-${m.codigo}">1 ${m.codigo} em ${v.moedaBase}<br><span class="suave">${D.nomeMoeda(m.codigo)}</span></label>
-        <input id="taxa-${m.codigo}" data-taxa="${m.codigo}" inputmode="decimal" autocomplete="off" value="${String(m.taxa).replace('.', ',')}" ${!gere && 'disabled'}>
+      ${v.moedas.map((m) => h`<div class="moeda"><div><label for="taxa-${m.codigo}">${rotuloCotacao(v, m)}<br><span class="suave">${D.nomeMoeda(m.codigo)}</span></label>
+        ${gere && h`<button class="ligacao" data-acao="inverter" data-id="${m.codigo}">Usar ${rotuloCotacao(v, { ...m, invertida: !m.invertida })}</button>`}</div>
+        <input id="taxa-${m.codigo}" data-taxa="${m.codigo}" inputmode="decimal" autocomplete="off" value="${D.cotacaoParaCampo(m.taxa, m.invertida)}" ${!gere && 'disabled'}>
         ${gere && h`<button class="botao curto perigo" data-acao="tirarMoeda" data-id="${m.codigo}" aria-label="Remover ${m.codigo}">Remover</button>`}</div>`)}
       ${gere && h`<button class="botao" data-acao="moeda">Adicionar moeda</button>`}</section>
     <section><h2>Pessoas</h2><ul class="linhas">${lista.map((p) => h`<li><button class="item" data-acao="pessoa" data-id="${p.id}" ${!gere && 'disabled'}><span>${p.nome}${estaOnline(v) && h`<br><span class="suave">${emails[p.id] ?? 'Sem acesso: falta o e-mail'}</span>`}</span>
@@ -344,6 +347,8 @@ function telaViagem(v) {
       <div class="acoes"><button class="botao cheio" data-acao="exportar">Exportar cópia</button><button class="botao" data-acao="importar">Importar cópia</button></div></section>
     ${gere && h`<section><h2>Esta viagem</h2><div class="acoes"><button class="botao" data-acao="renomear">Renomear</button><button class="botao perigo" data-acao="excluirViagem">Excluir viagem</button></div></section>`}`;
 }
+/** "1 BRL em EUR" ou, com a cotação invertida, "1 EUR em BRL". */
+const rotuloCotacao = (v, m) => (m.invertida ? `1 ${v.moedaBase} em ${m.codigo}` : `1 ${m.codigo} em ${v.moedaBase}`);
 function blocoOnline(v) {
   if (estaOnline(v)) {
     const gestor = v.gestorUid === usuario.uid ? 'você' : nome(v.gestorPessoaId);
@@ -390,11 +395,11 @@ function folhaGasto(gasto, rascunho = null) {
     divisao: { modo: 'igual', partes: lista.map((p) => ({ pessoaId: p.id })) },
   };
   abrirFolha(h`<form id="f-gasto" autocomplete="off"><h2 id="folha-titulo">${consulta ? 'Gasto' : gasto ? 'Alterar gasto' : rascunho ? 'Confira antes de salvar' : 'Novo gasto'}</h2>
-    ${rascunho && h`<div class="aviso"><p>“${rascunho.frase}”</p>${rascunho.avisos.length > 0 && h`<ul>${rascunho.avisos.map((a) => h`<li>${a}</li>`)}</ul>`}</div>`}
-    <label class="campo"><span>Descrição</span><input name="descricao" required maxlength="100" value="${g.descricao}"></label>
+    ${rascunho && h`<div class="aviso"><p>“${rascunho.frase}”</p><p><strong id="cada-um"></strong></p>${rascunho.avisos.length > 0 && h`<ul>${rascunho.avisos.map((a) => h`<li>${a}</li>`)}</ul>`}</div>`}
+    <label class="campo"><span>Local ou descrição</span><input name="descricao" required maxlength="100" value="${g.descricao}"></label>
     <div class="par"><label class="campo"><span>Valor</span><input name="valor" required inputmode="decimal" value="${g.valor ? D.paraCampo(g.valor, g.moeda ?? v.moedaBase) : ''}"></label>
     <label class="campo"><span>Moeda</span><select name="moeda" required>${!g.moeda && h`<option value="">Escolha</option>`}${opcoesMoeda(codigos(v), g.moeda)}</select></label></div>
-    <label class="campo" id="campo-taxa"><span>Taxa só deste gasto (opcional)</span><input name="taxa" inputmode="decimal" value="${g.taxa ? String(g.taxa).replace('.', ',') : ''}"><span class="suave" id="ajuda-taxa"></span></label>
+    <label class="campo" id="campo-taxa"><span id="rotulo-taxa-gasto"></span><input name="taxa" inputmode="decimal" value="${g.taxa ? D.cotacaoParaCampo(g.taxa, v.moedas.find((m) => m.codigo === g.moeda)?.invertida) : ''}"><span class="suave" id="ajuda-taxa"></span></label>
     <div class="par"><label class="campo"><span>Quem pagou</span><select name="pagador" required><option value="">Escolha</option>${opcoesPessoa(lista, g.pagadorId)}</select></label>
     <label class="campo"><span>Data</span><input type="date" name="data" required value="${g.data}"></label></div>
     ${campoDivisao('Quem participa', lista, g.divisao)}
@@ -409,12 +414,16 @@ function folhaGasto(gasto, rascunho = null) {
     const valor = moeda ? D.lerValor(f.valor.value, moeda) : null;
     if (estrangeira) {
       const padrao = C.taxaPadrao(v, moeda);
-      const taxa = f.taxa.value.trim() ? D.lerTaxa(f.taxa.value) : padrao;
-      f.taxa.placeholder = `${String(padrao).replace('.', ',')} (padrão da viagem)`;
-      $('#ajuda-taxa').textContent = valor && taxa ? `Equivale a ${D.formatar(C.converter(v, valor, moeda, v.moedaBase, taxa), v.moedaBase)}.` : `Quanto vale 1 ${moeda} em ${v.moedaBase}.`;
+      const m = v.moedas.find((x) => x.codigo === moeda);
+      const taxa = f.taxa.value.trim() ? D.daCotacao(D.lerTaxa(f.taxa.value), m.invertida) : padrao;
+      f.taxa.placeholder = `${D.cotacaoParaCampo(padrao, m.invertida)} (padrão da viagem)`;
+      $('#rotulo-taxa-gasto').textContent = `${rotuloCotacao(v, m)}, só neste gasto (opcional)`;
+      $('#ajuda-taxa').textContent = valor && taxa ? `Equivale a ${D.formatar(C.converter(v, valor, moeda, v.moedaBase, taxa), v.moedaBase)}.` : '';
     }
     const d = lerDivisao(form);
-    mostrarPartes(form, d, valor && !erroNaDivisao(d) ? C.dividir(valor, d) : null, moeda);
+    const partes = valor && !erroNaDivisao(d) ? C.dividir(valor, d) : null;
+    mostrarPartes(form, d, partes, moeda);
+    if (rascunho) $('#cada-um').textContent = partes ? cadaUm(partes, moeda) : '';
   };
   form.addEventListener('input', atualizar);
   atualizar();
@@ -425,7 +434,7 @@ function folhaGasto(gasto, rascunho = null) {
     if (!f.descricao.value.trim()) return 'Escreva a descrição.';
     if (!valor) return D.casas(moeda) ? 'Valor inválido. Use, por exemplo, 45,90.' : `Valor inválido. ${moeda} não tem centavos.`;
     const temTaxa = moeda !== v.moedaBase && f.taxa.value.trim();
-    const taxa = temTaxa ? D.lerTaxa(f.taxa.value) : null;
+    const taxa = temTaxa ? D.daCotacao(D.lerTaxa(f.taxa.value), v.moedas.find((m) => m.codigo === moeda).invertida) : null;
     if (temTaxa && !taxa) return 'Taxa inválida.';
     const divisao = lerDivisao(form);
     const erro = erroNaDivisao(divisao);
@@ -605,16 +614,33 @@ function folhaMoeda() {
   const v = viagemAtual();
   abrirFolha(h`<form id="f-moeda"><h2 id="folha-titulo">Adicionar moeda</h2>
     <label class="campo"><span>Moeda</span><select name="moeda">${opcoesMoeda(D.MOEDAS.filter((m) => !codigos(v).includes(m)))}</select></label>
-    <label class="campo"><span id="rotulo-taxa"></span><input name="taxa" required inputmode="decimal" autocomplete="off" placeholder="Ex.: 6,25"></label>${rodape('Adicionar')}</form>`);
+    <fieldset><legend>Como você tem a cotação?</legend><div class="segmentos">
+      <label><input type="radio" name="sentido" value="direta" checked><span></span></label>
+      <label><input type="radio" name="sentido" value="invertida"><span></span></label></div></fieldset>
+    <label class="campo"><span id="rotulo-taxa"></span><input name="taxa" required inputmode="decimal" autocomplete="off" placeholder="Ex.: 6,25"></label>
+    <p class="suave" id="exemplo-taxa"></p>${rodape('Adicionar')}</form>`);
   const form = $('#f-moeda');
   const f = form.elements;
-  const rotulo = () => { $('#rotulo-taxa').textContent = `Quanto vale 1 ${f.moeda.value} em ${v.moedaBase}`; };
-  f.moeda.onchange = rotulo;
-  rotulo();
+  const ler = () => ({ codigo: f.moeda.value, invertida: f.sentido.value === 'invertida' });
+  const atualizar = (e) => {
+    // Quem viaja costuma ver a cotação em reais: "1 EUR = 6,25 BRL".
+    if (!e || e.target === f.moeda) f.sentido.value = f.moeda.value === 'BRL' ? 'invertida' : 'direta';
+    const m = ler();
+    const [direta, invertida] = $$('.segmentos span', form);
+    direta.textContent = `1 ${m.codigo} = ? ${v.moedaBase}`;
+    invertida.textContent = `1 ${v.moedaBase} = ? ${m.codigo}`;
+    $('#rotulo-taxa').textContent = m.invertida ? `Quanto vale 1 ${v.moedaBase} em ${m.codigo}` : `Quanto vale 1 ${m.codigo} em ${v.moedaBase}`;
+    const taxa = D.daCotacao(D.lerTaxa(f.taxa.value), m.invertida);
+    const cem = 100 * 10 ** D.casas(m.codigo);
+    $('#exemplo-taxa').textContent = taxa
+      ? `Confira: ${D.formatar(cem, m.codigo)} equivalem a ${D.formatar(C.converter({ ...v, moedas: [{ ...m, taxa }] }, cem, m.codigo, v.moedaBase), v.moedaBase)}.` : '';
+  };
+  form.addEventListener('input', atualizar);
+  atualizar();
   aoEnviar(form, async () => {
-    const taxa = D.lerTaxa(f.taxa.value);
+    const taxa = D.daCotacao(D.lerTaxa(f.taxa.value), ler().invertida);
     if (!taxa) return 'Taxa inválida. Use, por exemplo, 6,25.';
-    await alterarViagem({ moedas: [...v.moedas, { codigo: f.moeda.value, taxa }] });
+    await alterarViagem({ moedas: [...v.moedas, { ...ler(), taxa }] });
     return null;
   });
 }
@@ -739,6 +765,10 @@ const ACOES = {
       desenhar();
     });
   },
+  async inverter({ id }) {
+    await alterarViagem({ moedas: viagemAtual().moedas.map((m) => (m.codigo === id ? { ...m, invertida: !m.invertida } : m)) });
+    desenhar();
+  },
   async tirarMoeda({ id }) {
     const v = viagemAtual();
     // Conta também excluídos: "Desfazer" ou uma cópia pode trazê-los de volta.
@@ -764,12 +794,13 @@ app.addEventListener('change', async (e) => {
   if (el.id === 'eu') { localStorage.setItem(`eu:${viagemId}`, el.value); desenhar(); }
   if (el.name === 'modoAcerto') { await alterarViagem({ modoAcerto: el.value }); desenhar(); }
   if (el.dataset.taxa) {
-    const taxa = D.lerTaxa(el.value);
     const v = viagemAtual();
+    const atual = v.moedas.find((m) => m.codigo === el.dataset.taxa);
+    const taxa = D.daCotacao(D.lerTaxa(el.value), atual.invertida);
     if (taxa) await alterarViagem({ moedas: v.moedas.map((m) => (m.codigo === el.dataset.taxa ? { ...m, taxa } : m)) });
     recado(taxa ? 'Taxa atualizada.' : 'Taxa inválida; mantive a anterior.');
     // Só o cabeçalho e o campo mudam; redesenhar no próximo quadro não rouba o toque em andamento.
-    if (!taxa) el.value = String(v.moedas.find((m) => m.codigo === el.dataset.taxa).taxa).replace('.', ',');
+    if (!taxa) el.value = D.cotacaoParaCampo(atual.taxa, atual.invertida);
     else $('.placa .total').textContent = D.formatar(C.totais(viagemAtual(), daViagem('gasto')).unificado, v.moedaBase);
   }
 });

@@ -7,7 +7,7 @@ App web instalável (PWA) para controlar o orçamento e os gastos de uma viagem 
 - **Orçamentos** por subgrupo: uma viagem pode ter vários, todos alimentados pelos mesmos gastos, e cada pessoa participa de um só. Em cada um, define-se o percentual de cada pessoa e o valor de uma; o app calcula o das demais.
 - **Gastos** com qualquer parte do grupo, em partes iguais ou por percentual, digitados ou falados.
 - **Saldo** atualizado a cada gasto. O que reduz o saldo é a parte que cabe à pessoa, não o que ela desembolsou.
-- **Várias moedas**, com totais por moeda e unificados. Há uma taxa padrão por moeda, que pode ser trocada em um gasto específico.
+- **Várias moedas**, com totais por moeda e unificados. Há uma taxa padrão por moeda, que pode ser trocada em um gasto específico. A cotação pode ser digitada nos dois sentidos (1 BRL em EUR ou 1 EUR em BRL).
 - **Acerto** com poucas transferências, unificado ou por moeda, e registro do que já foi pago.
 
 ## Instalar no Android

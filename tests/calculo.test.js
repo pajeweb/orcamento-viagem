@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as c from '../js/calculo.js';
-import { lerValor, lerTaxa, lerPercentual } from '../js/dinheiro.js';
+import { lerValor, lerTaxa, lerPercentual, daCotacao, cotacaoParaCampo } from '../js/dinheiro.js';
 
 const igual = (...ids) => ({ modo: 'igual', partes: ids.map((pessoaId) => ({ pessoaId })) });
 const pct = (o) => ({ modo: 'percentual', partes: Object.entries(o).map(([pessoaId, p]) => ({ pessoaId, pontos: p * 100 })) });
@@ -101,4 +101,17 @@ test('divisão percentual precisa somar 100%', () => {
   assert.equal(c.erroDivisao(pct({ a: 60, b: 40 })), null);
   assert.match(c.erroDivisao(pct({ a: 60, b: 30 })), /90%/);
   assert.ok(c.erroDivisao(igual()));
+});
+
+test('cotação invertida: viagem em euro, com 1 EUR = 6,15 BRL', () => {
+  const taxa = daCotacao(6.15, true);
+  const v = { moedaBase: 'EUR', moedas: [{ codigo: 'BRL', taxa, invertida: true }] };
+  assert.equal(c.converter(v, 61500, 'BRL', 'EUR'), 10000);
+  assert.equal(c.converter(v, 10000, 'EUR', 'BRL'), 61500);
+  for (const [n, t] of [[6.15, '6,15'], [5.4321, '5,4321'], [1234.5, '1234,5'], [3, '3']]) {
+    assert.equal(cotacaoParaCampo(daCotacao(n, true), true), t);
+    assert.equal(cotacaoParaCampo(n, false), t);
+  }
+  assert.equal(cotacaoParaCampo(1 / 3e7, false), '0,00000003333333333');
+  assert.equal(daCotacao(null, true), null);
 });
