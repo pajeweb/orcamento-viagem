@@ -30,7 +30,10 @@ let nuvem = null; // módulo nuvem.js; null enquanto não carrega
 let usuario = null;
 let carregando = false;
 let criando = false; // pediu "Nova viagem": não trocar de tela quando chegarem dados
-let viagemId = localStorage.getItem('viagemAtual');
+// Atalho de uma viagem: o app abre com ?viagem=ID.
+let pedida = new URLSearchParams(location.search).get('viagem');
+if (location.search) history.replaceState(null, '', location.pathname);
+let viagemId = pedida || localStorage.getItem('viagemAtual');
 let aba = 'gastos';
 
 const ativos = (tipo) => [...registros.values()].filter((r) => r.tipo === tipo && !r.excluido);
@@ -365,6 +368,8 @@ function telaViagem(v) {
       ${gere && h`<button class="botao" data-acao="pessoa">Adicionar pessoa</button>`}
       ${!estaOnline(v) && h`<label class="campo"><span>Quem é você neste celular</span><select id="eu"><option value="">Não informado</option>${opcoesPessoa(lista, euId())}</select>
       <span class="suave">Assim o app entende “eu paguei” no lançamento por voz.</span></label>`}</section>
+    <section><h2>Atalho na tela inicial</h2><p>Um ícone com o nome desta viagem, que abre direto nela.</p>
+      <button class="botao" data-acao="atalho">Criar atalho</button></section>
     <section><h2>${estaOnline(v) ? 'Cópia de segurança (opcional)' : 'Cópia dos dados'}</h2>
       ${estaOnline(v) ? h`<p>Não é preciso exportar para sincronizar. A cópia contém o que você vê nesta viagem. Quem a receber verá também os orçamentos incluídos nela.</p>`
         : h`<p>Esta viagem fica só neste celular. Exporte uma cópia de vez em quando: limpar os dados do navegador apaga tudo.</p>
@@ -831,6 +836,11 @@ const ACOES = {
   renomear: folhaRenomear,
   exportar,
   importar,
+  atalho: () => {
+    const v = viagemAtual();
+    // Fora do endereço do app: dentro dele, o Chrome só oferece abrir o app já instalado.
+    window.open(`https://ov-app.web.app/v?${new URLSearchParams({ id: v.id, nome: v.nome, ate: Date.now() + 10 * 60000 })}`, '_blank', 'noopener');
+  },
   abrirViagem: ({ id }) => { escolherViagem(id); folha.close(); desenhar(); },
   novaViagem: () => { escolherViagem(null); criando = true; folha.close(); desenhar(); },
   async excluir({ id }) {
@@ -920,6 +930,14 @@ app.addEventListener('change', async (e) => {
 });
 
 // ---------- Início ----------
+/** O atalho pode ser de uma viagem que esta conta não vê; não trocar de viagem calado. */
+function conferirPedida() {
+  if (!pedida) return;
+  if (viagemAtual()?.id === pedida) localStorage.setItem('viagemAtual', pedida);
+  else recado(usuario ? 'A viagem deste atalho não está disponível para esta conta.' : 'Para abrir a viagem deste atalho, entre com Google.');
+  pedida = null;
+}
+
 /** Chegaram dados do servidor. */
 function receber(lista) {
   online = lista;
@@ -928,6 +946,7 @@ function receber(lista) {
   if (folha.open && folha.querySelector('[data-acao]') && viagemId && !viagemAtual()) folha.close();
   const nova = $('#nova');
   const preenchendo = criando || (nova && [...nova.elements].some((c) => c.matches('input, textarea') && c.value));
+  conferirPedida();
   if (!viagemAtual() && !preenchendo) escolherViagem(ativos('viagem')[0]?.id ?? null);
   // Não redesenha embaixo de quem está digitando; espera sair do campo.
   if (preenchendo || app.contains(document.activeElement) && document.activeElement.matches('input, select, textarea')) redesenhar = true;
@@ -965,6 +984,7 @@ async function iniciar() {
   }
   // A última viagem aberta pode ser compartilhada: espera o login ser recuperado antes de escolher outra.
   carregando = Boolean(viagemId) && !viagemAtual();
+  if (viagemAtual()) conferirPedida();
   if (carregando) setTimeout(() => { if (carregando) receber(online); }, 8000);
   else if (!viagemAtual()) escolherViagem(ativos('viagem')[0]?.id ?? null);
   desenhar();

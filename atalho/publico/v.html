@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#ffd12e">
+<title>Viagem</title>
+<link rel="icon" href="/icone.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/icone.png">
+<style>
+body { margin: 0; background: #ffd12e; color: #1b1a17; font: 17px/1.5 system-ui, Roboto, sans-serif; }
+main { max-width: 520px; margin: auto; padding: 32px 20px; }
+h1 { margin: 0 0 16px; font-size: 32px; line-height: 1.1; overflow-wrap: anywhere; }
+li { margin-block: 10px; }
+a { display: inline-block; margin-top: 16px; padding: 14px 22px; border-radius: 8px; background: #1b1a17; color: #fff; font-weight: 600; text-decoration: none; }
+</style>
+</head>
+<body>
+<main hidden>
+<h1></h1>
+<p>Para pôr esta viagem na tela inicial:</p>
+<ol>
+<li>Se esta página abriu dentro do app, toque em <strong>⋮</strong> e em <strong>Abrir no Chrome</strong>.</li>
+<li>No Chrome, toque em <strong>⋮</strong> e em <strong>Instalar e criar atalho</strong> (ou <strong>Adicionar à tela inicial</strong>).</li>
+<li>Escolha <strong>Criar atalho</strong> e confirme.</li>
+</ol>
+<a>Abrir a viagem</a>
+</main>
+<script>
+// Endereço de uma viagem: abre o app nela. Só mostra as instruções nos minutos seguintes ao pedido de criar o atalho ("ate").
+const q = new URLSearchParams(location.search);
+const destino = 'https://pajeweb.github.io/orcamento-viagem/?viagem=' + encodeURIComponent(q.get('id') || '');
+document.title = q.get('nome') || 'Viagem';
+if (Number(q.get('ate')) > Date.now()) {
+  document.querySelector('h1').textContent = document.title;
+  document.querySelector('a').href = destino;
+  document.querySelector('main').hidden = false;
+} else location.replace(destino);
+</script>
+</body>
+</html>

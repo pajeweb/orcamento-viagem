@@ -1,6 +1,7 @@
 {
   "hosting": {
     "public": "publico",
-    "redirects": [{ "source": "**", "destination": "https://pajeweb.github.io/orcamento-viagem/", "type": 302 }]
+    "cleanUrls": true,
+    "redirects": [{ "source": "/", "destination": "https://pajeweb.github.io/orcamento-viagem/", "type": 302 }]
   }
 }

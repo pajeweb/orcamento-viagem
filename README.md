@@ -37,7 +37,9 @@ Quem garante isso é o servidor, pelas regras de `firestore.rules`. Mudou o arqu
 
 ## Endereço curto
 
-`atalho/` cria um endereço `NOME.web.app` que só redireciona para o app. No [Cloud Shell](https://shell.cloud.google.com), com a conta dona do projeto Firebase: `bash atalho/criar.sh NOME`. Só precisa ser feito uma vez.
+`atalho/` cria um endereço `NOME.web.app` que só redireciona para o app. No [Cloud Shell](https://shell.cloud.google.com), com a conta dona do projeto Firebase: `bash atalho/criar.sh NOME`. Repita só se algo em `atalho/` mudar.
+
+`NOME.web.app/v?id=ID&nome=NOME_DA_VIAGEM` abre o app direto em uma viagem. É esse endereço que o botão **Viagem → Criar atalho** põe na tela inicial.
 
 ## Desenvolvimento
 
