@@ -1,0 +1,94 @@
+// Armazenamento. Cada registro é independente, com id único, data de alteração e marca de exclusão:
+// é o que permite, no futuro, sincronizar vários celulares trocando só este arquivo.
+import { MOEDAS, VALOR_MAXIMO } from './dinheiro.js';
+import { erroDivisao } from './calculo.js';
+
+const FORMATO = 'orcamento-viagem';
+
+/** Junta duas coleções: para cada id, vale a versão alterada por último. */
+export function mesclar(locais, recebidos) {
+  const mapa = new Map(locais.map((r) => [r.id, r]));
+  for (const r of recebidos) {
+    const atual = mapa.get(r.id);
+    if (!atual) { mapa.set(r.id, r); continue; }
+    const [nova, velha] = r.alteradoEm > atual.alteradoEm ? [r, atual] : [atual, r];
+    if (nova.tipo !== 'viagem') { mapa.set(r.id, nova); continue; }
+    // Uma moeda cadastrada só no outro aparelho pode estar em uso nos gastos de lá: não pode sumir.
+    const faltam = velha.moedas.filter((m) => !nova.moedas.some((x) => x.codigo === m.codigo));
+    mapa.set(r.id, faltam.length ? { ...nova, moedas: [...nova.moedas, ...faltam] } : nova);
+  }
+  return [...mapa.values()];
+}
+
+export const gerarCopia = (registros) => JSON.stringify({ formato: FORMATO, versao: 1, registros }, null, 1);
+
+const texto = (v, max = 200) => typeof v === 'string' && v.length > 0 && v.length <= max;
+const inteiro = (v) => Number.isInteger(v) && v > 0 && v <= VALOR_MAXIMO;
+const moedaValida = (m) => MOEDAS.includes(m);
+const taxaValida = (t) => typeof t === 'number' && Number.isFinite(t) && t > 0;
+const dataValida = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
+const divisaoValida = (d) => ['igual', 'percentual'].includes(d?.modo) && Array.isArray(d.partes)
+  && new Set(d.partes.map((p) => p?.pessoaId)).size === d.partes.length
+  && d.partes.every((p) => texto(p?.pessoaId)
+    && (d.modo === 'igual' || (Number.isInteger(p.pontos) && p.pontos >= 0 && p.pontos <= 10000)))
+  && erroDivisao(d) === null;
+const orcamentoValido = (o) => o === null || (moedaValida(o?.moeda) && divisaoValida(o.divisao) && inteiro(o.valorReferencia)
+  && o.divisao.partes.some((p) => p.pessoaId === o.referenciaId && (o.divisao.modo === 'igual' || p.pontos > 0)));
+
+const VALIDAR = {
+  viagem: (r) => texto(r.nome) && moedaValida(r.moedaBase) && ['unificado', 'porMoeda'].includes(r.modoAcerto)
+    && Array.isArray(r.moedas) && r.moedas.every((m) => moedaValida(m?.codigo) && taxaValida(m.taxa)) && orcamentoValido(r.orcamento),
+  pessoa: (r) => texto(r.viagemId) && texto(r.nome),
+  gasto: (r) => texto(r.viagemId) && texto(r.descricao) && inteiro(r.valor) && moedaValida(r.moeda)
+    && (r.taxa === null || taxaValida(r.taxa)) && dataValida(r.data) && texto(r.pagadorId) && divisaoValida(r.divisao),
+  pagamento: (r) => texto(r.viagemId) && texto(r.de) && texto(r.para) && inteiro(r.valor) && moedaValida(r.moeda) && dataValida(r.data),
+};
+
+/** Lê uma cópia de segurança e a junta aos registros locais. Lança erro sem alterar nada se houver inconsistência. */
+export function lerCopia(conteudo, locais) {
+  let copia;
+  try { copia = JSON.parse(conteudo); } catch { throw new Error('Este arquivo não é uma cópia do app.'); }
+  if (copia?.formato !== FORMATO || !Array.isArray(copia.registros)) throw new Error('Este arquivo não é uma cópia do app.');
+  if (copia.versao !== 1) throw new Error('Esta cópia é de uma versão mais nova do app. Atualize o app primeiro.');
+  const danificada = new Error('A cópia está danificada; nada foi importado.');
+  for (const r of copia.registros) {
+    const ok = r && texto(r.id) && Object.hasOwn(VALIDAR, r.tipo) && Number.isFinite(r.criadoEm)
+      && Number.isFinite(r.alteradoEm) && typeof r.excluido === 'boolean' && VALIDAR[r.tipo](r);
+    if (!ok) throw danificada;
+  }
+  const juntos = mesclar(locais, copia.registros);
+  const porId = new Map(juntos.map((r) => [r.id, r]));
+  const pessoaDe = (id, viagemId) => porId.get(id)?.tipo === 'pessoa' && porId.get(id).viagemId === viagemId;
+  for (const r of juntos) {
+    const viagem = r.tipo === 'viagem' ? r : porId.get(r.viagemId);
+    if (viagem?.tipo !== 'viagem') throw danificada;
+    const temMoeda = (m) => m === viagem.moedaBase || viagem.moedas.some((x) => x.codigo === m);
+    const ids = r.tipo === 'gasto' ? [r.pagadorId, ...r.divisao.partes.map((p) => p.pessoaId)]
+      : r.tipo === 'pagamento' ? [r.de, r.para]
+        : r.tipo === 'viagem' && r.orcamento ? r.orcamento.divisao.partes.map((p) => p.pessoaId) : [];
+    if (!ids.every((id) => pessoaDe(id, viagem.id))) throw danificada;
+    const moeda = r.tipo === 'viagem' ? r.orcamento?.moeda : r.moeda;
+    if (moeda && !temMoeda(moeda)) throw danificada;
+  }
+  return juntos;
+}
+
+/** Banco local do navegador (IndexedDB). */
+export async function abrirBanco() {
+  const banco = await new Promise((ok, erro) => {
+    const p = indexedDB.open('orcamento-viagem', 1);
+    p.onupgradeneeded = () => p.result.createObjectStore('registros', { keyPath: 'id' });
+    p.onsuccess = () => ok(p.result);
+    p.onerror = () => erro(p.error);
+  });
+  const executar = (modo, acao) => new Promise((ok, erro) => {
+    const t = banco.transaction('registros', modo);
+    const pedido = acao(t.objectStore('registros'));
+    t.oncomplete = () => ok(pedido?.result);
+    t.onerror = t.onabort = () => erro(t.error);
+  });
+  return {
+    carregar: () => executar('readonly', (s) => s.getAll()),
+    gravar: (registros) => executar('readwrite', (s) => { registros.forEach((r) => s.put(r)); }),
+  };
+}

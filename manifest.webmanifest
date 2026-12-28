@@ -1,0 +1,17 @@
+{
+  "id": "./",
+  "name": "Orçamento de viagem",
+  "short_name": "Viagem",
+  "description": "Orçamento e gastos de viagem em grupo, com várias moedas, lançamento por voz e acerto de contas.",
+  "lang": "pt-BR",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffd12e",
+  "theme_color": "#ffd12e",
+  "icons": [
+    { "src": "icons/icone-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icone-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icone-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

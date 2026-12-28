@@ -1,0 +1,96 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as c from '../js/calculo.js';
+import { lerValor, lerTaxa, lerPercentual } from '../js/dinheiro.js';
+
+const igual = (...ids) => ({ modo: 'igual', partes: ids.map((pessoaId) => ({ pessoaId })) });
+const pct = (o) => ({ modo: 'percentual', partes: Object.entries(o).map(([pessoaId, p]) => ({ pessoaId, pontos: p * 100 })) });
+const viagem = {
+  moedaBase: 'BRL', moedas: [{ codigo: 'EUR', taxa: 6 }, { codigo: 'JPY', taxa: 0.04 }],
+  orcamento: { moeda: 'BRL', divisao: pct({ ana: 60, beto: 40 }), referenciaId: 'ana', valorReferencia: 600000 },
+};
+const gasto = (o) => ({ taxa: null, moeda: 'BRL', ...o });
+const todos = igual('ana', 'beto', 'carla', 'davi', 'eva');
+
+test('leitura de valores', () => {
+  assert.equal(lerValor('1.234,56', 'BRL'), 123456);
+  assert.equal(lerValor('1.200', 'EUR'), 120000);
+  assert.equal(lerValor('12.5', 'EUR'), 1250);
+  assert.equal(lerValor('1.200', 'JPY'), 1200);
+  for (const t of ['', '0', '-5', 'abc', '1,234', '1,2,3', '12.34,5']) assert.equal(lerValor(t, 'BRL'), null, t);
+  assert.equal(lerTaxa('5.432'), 5.432);
+  assert.equal(lerTaxa('0'), null);
+  assert.equal(lerPercentual('33,33'), 3333);
+  assert.equal(lerPercentual('101'), null);
+});
+
+test('repartir preserva a soma', () => {
+  assert.deepEqual(c.repartir(100, [1, 1, 1]), [34, 33, 33]);
+  assert.deepEqual(c.repartir(1, [0, 5000, 5000]), [0, 1, 0]);
+  for (let i = 0; i < 2000; i++) {
+    const pesos = Array.from({ length: 1 + (i % 7) }, () => 1 + Math.floor(Math.random() * 9999));
+    const v = Math.floor(Math.random() * 1e11);
+    assert.equal(c.repartir(v, pesos).reduce((a, b) => a + b), v);
+  }
+});
+
+test('orçamento: o valor de uma pessoa define o das demais', () => {
+  const r = c.calcularOrcamento(viagem.orcamento);
+  assert.equal(r.total, 1000000);
+  assert.deepEqual([...r.porPessoa], [['ana', 600000], ['beto', 400000]]);
+  const t = c.calcularOrcamento({ divisao: pct({ a: 33.33, b: 33.33, c: 33.34 }), referenciaId: 'b', valorReferencia: 100001 });
+  assert.equal(t.porPessoa.get('b'), 100001);
+  assert.equal([...t.porPessoa.values()].reduce((a, b) => a + b), t.total);
+});
+
+test('jantar de € 200 pago por Carla: orçamento perde a parte de cada um, não o desembolso', () => {
+  const g = [gasto({ valor: 20000, moeda: 'EUR', pagadorId: 'carla', divisao: todos })];
+  const [ana, beto, ...resto] = c.saldosOrcamento(viagem, g);
+  assert.equal(resto.length, 0);
+  assert.deepEqual([ana.gasto, ana.saldo, ana.desembolsado], [24000, 576000, 0]);
+  assert.equal(ana.porMoeda.get('EUR'), 4000);
+  assert.equal(beto.saldo, 376000);
+  const [bloco] = c.acerto(viagem, g, [], 'porMoeda');
+  assert.equal(bloco.transferencias.length, 4);
+  assert.ok(bloco.transferencias.every((t) => t.para === 'carla' && t.valor === 4000));
+});
+
+test('conversão: casas decimais, taxa do gasto e moeda do orçamento', () => {
+  assert.equal(c.converter(viagem, 1000, 'JPY', 'BRL'), 4000);
+  assert.equal(c.converter(viagem, 4000, 'BRL', 'JPY'), 1000);
+  assert.equal(c.converter(viagem, 1000, 'EUR', 'BRL', 6.5), 6500);
+  assert.equal(c.converter(viagem, 1000, 'EUR', 'EUR', 6.5), 1000);
+  assert.equal(c.converter({ ...viagem, moedas: [{ codigo: 'USD', taxa: 1.005 }] }, 100, 'USD', 'BRL'), 101);
+  assert.throws(() => c.converter(viagem, 1, 'USD', 'BRL'));
+});
+
+test('totais por moeda e unificado', () => {
+  const t = c.totais(viagem, [
+    gasto({ valor: 1000, moeda: 'EUR' }), gasto({ valor: 1000, moeda: 'EUR', taxa: 7 }), gasto({ valor: 500 })]);
+  assert.deepEqual([...t.porMoeda], [['EUR', 2000], ['BRL', 500]]);
+  assert.equal(t.unificado, 13500);
+});
+
+test('acerto zera após os pagamentos, nos dois modos', () => {
+  const ids = ['ana', 'beto', 'carla', 'davi', 'eva'];
+  const g = Array.from({ length: 60 }, (_, i) => gasto({
+    valor: 1 + Math.floor(Math.random() * 99999), moeda: ['BRL', 'EUR', 'JPY'][i % 3], pagadorId: ids[(i * 7) % 5],
+    divisao: i % 2 ? todos : pct({ ana: 12.5, davi: 87.5 }), taxa: i % 5 === 1 ? 6.37 : null,
+  }));
+  for (const modo of ['unificado', 'porMoeda']) {
+    const blocos = c.acerto(viagem, g, [], modo);
+    assert.equal(blocos.length, modo === 'unificado' ? 1 : 3);
+    const pagos = blocos.flatMap((b) => {
+      assert.equal(b.linhas.reduce((a, l) => a + l.saldo, 0), 0);
+      assert.ok(b.transferencias.length <= 4);
+      return b.transferencias.map((t) => ({ ...t, moeda: b.moeda }));
+    });
+    for (const b of c.acerto(viagem, g, pagos, modo)) assert.ok(b.linhas.every((l) => l.saldo === 0));
+  }
+});
+
+test('divisão percentual precisa somar 100%', () => {
+  assert.equal(c.erroDivisao(pct({ a: 60, b: 40 })), null);
+  assert.match(c.erroDivisao(pct({ a: 60, b: 30 })), /90%/);
+  assert.ok(c.erroDivisao(igual()));
+});

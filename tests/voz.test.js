@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { interpretar } from '../js/voz.js';
+
+const pessoas = ['Ana', 'Beto', 'Carla', 'Davi', 'Eva Lima'].map((nome) => ({ id: nome.split(' ')[0].toLowerCase(), nome }));
+const ctx = { pessoas, moedas: ['BRL', 'EUR', 'USD', 'ARS', 'JPY'], moedaPadrao: 'EUR', euId: 'ana' };
+const TODOS = 'ana,beto,carla,davi,eva';
+
+const casos = [
+  ['jantar, 200 euros, Carla pagou, dividido entre todos', 'Jantar', 20000, 'EUR', 'carla', TODOS],
+  ['Jantar 200 € Carla pagou dividido entre todos', 'Jantar', 20000, 'EUR', 'carla', TODOS],
+  ['almoço R$ 45,50 eu paguei dividido entre eu e Beto', 'Almoço', 4550, 'BRL', 'ana', 'ana,beto'],
+  ['Beto pagou quarenta e cinco euros e cinquenta centavos no táxi para Ana e Beto', 'Táxi', 4550, 'EUR', 'beto', 'ana,beto'],
+  ['hotel mil e duzentos reais pago pela Eva entre todos menos Davi', 'Hotel', 120000, 'BRL', 'eva', 'ana,beto,carla,eva'],
+  ['hotel 2 mil reais pago por Davi dividido por 5', 'Hotel', 200000, 'BRL', 'davi', TODOS],
+  ['hotel R$ 1.200 pago por mim para todos', 'Hotel', 120000, 'BRL', 'ana', TODOS],
+  ['um café 5 dólares paguei só para mim', 'Um café', 500, 'USD', 'ana', 'ana'],
+  ['museu 30 pesos Karla pagou entre Karla e Beto', 'Museu', 3000, 'ARS', 'carla', 'carla,beto'],
+  ['ingresso para o museu 60 euros Eva Lima pagou entre todos', 'Ingresso para o museu', 6000, 'EUR', 'eva', TODOS],
+  ['trem 1500 ienes Beto pagou entre Ana, Beto e Carla', 'Trem', 1500, 'JPY', 'beto', 'ana,beto,carla'],
+];
+for (const [frase, descricao, valor, moeda, pagador, partes] of casos) {
+  test(frase, () => {
+    const r = interpretar(frase, ctx);
+    assert.deepEqual(
+      [r.descricao, r.valor, r.moeda, r.pagadorId, r.divisao.partes.map((p) => p.pessoaId).join()],
+      [descricao, valor, moeda, pagador, partes], JSON.stringify(r));
+    assert.deepEqual(r.avisos, []);
+  });
+}
+
+for (const frase of [
+  'mercado 80 euros ontem Beto pagou Ana 60% e Beto 40%',
+  'mercado 80 euros ontem Beto pagou dividido 60% para Ana e 40% para Beto',
+  'mercado oitenta euros ontem Beto pagou sessenta por cento Ana quarenta por cento Beto',
+]) {
+  test(frase, () => {
+    const r = interpretar(frase, ctx);
+    assert.deepEqual(r.divisao, { modo: 'percentual', partes: [{ pessoaId: 'ana', pontos: 6000 }, { pessoaId: 'beto', pontos: 4000 }] });
+    assert.deepEqual([r.descricao, r.valor, r.pagadorId, r.diasAtras, r.avisos], ['Mercado', 8000, 'beto', 1, []]);
+  });
+}
+
+test('o que falta vira aviso, não palpite silencioso', () => {
+  const r = interpretar('padaria 12', ctx);
+  assert.deepEqual([r.descricao, r.valor, r.moeda, r.pagadorId], ['Padaria', 1200, 'EUR', 'ana']);
+  assert.equal(r.avisos.length, 3);
+  const libra = interpretar('pub 20 libras paguei entre todos', ctx);
+  assert.equal(libra.moeda, null);
+  assert.equal(libra.avisos.length, 1);
+  assert.equal(interpretar('jantar 50 euros Zuleica pagou entre todos', ctx).pagadorId, null);
+  assert.match(interpretar('jantar 50 euros paguei entre Ana e Zuleica', ctx).avisos.join(), /Zuleica/);
+  assert.equal(interpretar('jantar 50 euros paguei', { ...ctx, euId: null }).pagadorId, null);
+  assert.equal(interpretar('', ctx).valor, null);
+  assert.equal(interpretar('🍕 pizza 20 euros paguei entre todos', ctx).valor, 2000);
+});

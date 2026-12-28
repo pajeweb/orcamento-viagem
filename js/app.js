@@ -1,0 +1,679 @@
+import * as D from './dinheiro.js';
+import * as C from './calculo.js';
+import { interpretar } from './voz.js';
+import { abrirBanco, gerarCopia, lerCopia } from './dados.js';
+
+// ---------- HTML com escape automático ----------
+class Html { constructor(t) { this.t = t; } toString() { return this.t; } }
+const escapar = (v) => {
+  if (v instanceof Html) return v.t;
+  if (Array.isArray(v)) return v.map(escapar).join('');
+  if (v === null || v === undefined || v === false) return '';
+  return String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+};
+const h = (partes, ...valores) => new Html(partes.reduce((a, p, i) => a + escapar(valores[i - 1]) + p));
+
+const $ = (s, raiz = document) => raiz.querySelector(s);
+const $$ = (s, raiz = document) => [...raiz.querySelectorAll(s)];
+const app = $('#app');
+const folha = $('#folha');
+const ICONE_MIC = h`<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>`;
+
+// ---------- Estado ----------
+let banco;
+let registros = new Map();
+let viagemId = localStorage.getItem('viagemAtual');
+let aba = 'gastos';
+
+const ativos = (tipo) => [...registros.values()].filter((r) => r.tipo === tipo && !r.excluido);
+const daViagem = (tipo) => ativos(tipo).filter((r) => r.viagemId === viagemId);
+const viagemAtual = () => ativos('viagem').find((v) => v.id === viagemId) ?? null;
+const nome = (id) => registros.get(id)?.nome ?? '?';
+const codigos = (v) => [v.moedaBase, ...v.moedas.map((m) => m.codigo)];
+/** Quem usa este aparelho: preferência local, nunca vai para a cópia. */
+const euId = () => {
+  const id = localStorage.getItem(`eu:${viagemId}`);
+  return id && !registros.get(id)?.excluido && registros.has(id) ? id : null;
+};
+
+function pessoasEmUso() {
+  const ids = new Set((viagemAtual().orcamento?.divisao.partes ?? []).map((p) => p.pessoaId));
+  for (const g of daViagem('gasto')) { ids.add(g.pagadorId); g.divisao.partes.forEach((p) => ids.add(p.pessoaId)); }
+  for (const p of daViagem('pagamento')) ids.add(p.de).add(p.para);
+  return ids;
+}
+/** Inclui alguém excluído em outro aparelho que ainda apareça em algum lançamento. */
+function pessoas() {
+  const uso = pessoasEmUso();
+  return [...registros.values()].filter((r) => r.tipo === 'pessoa' && r.viagemId === viagemId && (!r.excluido || uso.has(r.id)))
+    .sort((a, b) => a.criadoEm - b.criadoEm || a.id.localeCompare(b.id));
+}
+
+async function gravar(...novos) {
+  const agora = Date.now();
+  const prontos = novos.map((r) => ({
+    ...r, id: r.id ?? crypto.randomUUID(), excluido: r.excluido ?? false, criadoEm: r.criadoEm ?? agora,
+    alteradoEm: Math.max(agora, (registros.get(r.id)?.alteradoEm ?? 0) + 1),
+  }));
+  try {
+    await banco.gravar(prontos);
+  } catch (e) {
+    recado('Não consegui salvar neste aparelho. Verifique o espaço livre.');
+    throw e;
+  }
+  prontos.forEach((r) => registros.set(r.id, r));
+  return prontos;
+}
+const alterarViagem = (mudancas) => gravar({ ...viagemAtual(), ...mudancas });
+function escolherViagem(id) {
+  viagemId = id;
+  if (id) localStorage.setItem('viagemAtual', id); else localStorage.removeItem('viagemAtual');
+  aba = 'gastos';
+}
+
+// ---------- Datas (sempre no fuso do aparelho) ----------
+const isoLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const diaRelativo = (atras) => { const d = new Date(); d.setDate(d.getDate() - atras); return isoLocal(d); };
+function dataPorExtenso(iso) {
+  if (iso === diaRelativo(0)) return 'Hoje';
+  if (iso === diaRelativo(1)) return 'Ontem';
+  return new Date(`${iso}T12:00`).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+// ---------- Recado e folha ----------
+let temporizador;
+function recado(texto, botao, acao, fixo = false) {
+  const el = $('#recado');
+  clearTimeout(temporizador);
+  el.innerHTML = h`<span>${texto}</span>${botao && h`<button type="button">${botao}</button>`}`;
+  if (botao) $('button', el).onclick = () => { el.hidden = true; acao(); };
+  el.hidden = false;
+  el.dataset.fixo = fixo ? '1' : '';
+  if (!fixo) temporizador = setTimeout(() => { el.hidden = true; }, 6000);
+}
+
+let aoFechar = null;
+function abrirFolha(conteudo) {
+  aoFechar?.();
+  aoFechar = null;
+  folha.innerHTML = conteudo;
+  if (!folha.open) folha.showModal();
+  folha.scrollTop = 0;
+}
+folha.addEventListener('close', () => { aoFechar?.(); aoFechar = null; folha.innerHTML = ''; });
+folha.addEventListener('click', (e) => { if (e.target.closest('[data-fechar]')) folha.close(); });
+
+/** Liga o envio de um formulário; a função devolve o texto do erro ou nada se deu certo. */
+function aoEnviar(form, acao) {
+  let ocupado = false;
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (ocupado) return;
+    ocupado = true;
+    try {
+      const erro = await acao();
+      $('.erro', form).textContent = erro ?? '';
+      if (!erro) { folha.close(); desenhar(); }
+    } finally { ocupado = false; }
+  });
+}
+const rodape = (texto, extra) => h`<p class="erro" role="alert"></p><div class="rodape">${extra}
+  <button type="button" class="botao" data-fechar>Cancelar</button><button class="botao cheio">${texto}</button></div>`;
+const opcoesMoeda = (lista, atual) => lista.map((c) => h`<option value="${c}" ${c === atual && 'selected'}>${c} · ${D.nomeMoeda(c)}</option>`);
+const opcoesPessoa = (lista, atual) => lista.map((p) => h`<option value="${p.id}" ${p.id === atual && 'selected'}>${p.nome}</option>`);
+
+// ---------- Divisão entre pessoas (usada no orçamento e nos gastos) ----------
+function campoDivisao(titulo, lista, divisao) {
+  const igual = divisao.modo === 'igual';
+  return h`<fieldset class="divisao ${igual && 'igual'}"><legend>${titulo}</legend>
+    <div class="segmentos">
+      <label><input type="radio" name="modo" value="igual" ${igual && 'checked'}>Partes iguais</label>
+      <label><input type="radio" name="modo" value="percentual" ${!igual && 'checked'}>Percentual</label>
+    </div>
+    <div>${lista.map((p) => {
+      const parte = divisao.partes.find((x) => x.pessoaId === p.id);
+      return h`<div class="pessoa" data-pessoa="${p.id}">
+        <label><input type="checkbox" id="part-${p.id}" ${parte && 'checked'}>${p.nome}</label>
+        <input class="pct" id="pct-${p.id}" inputmode="decimal" autocomplete="off" aria-label="Percentual de ${p.nome}" placeholder="%"
+          value="${parte?.pontos !== undefined && parte?.pontos !== null ? String(parte.pontos / 100).replace('.', ',') : ''}">
+        <output></output></div>`;
+    })}</div></fieldset>`;
+}
+
+/** Lê a divisão da tela. Um único percentual em branco recebe o que falta para 100%. */
+function lerDivisao(form) {
+  const modo = $('[name=modo]:checked', form).value;
+  const linhas = $$('.pessoa', form).filter((l) => $('[type=checkbox]', l).checked);
+  if (modo === 'igual') return { modo, partes: linhas.map((l) => ({ pessoaId: l.dataset.pessoa })) };
+  const partes = linhas.map((l) => {
+    const t = $('.pct', l).value.replace('%', '').trim();
+    return { pessoaId: l.dataset.pessoa, pontos: t ? D.lerPercentual(t) ?? NaN : null };
+  });
+  const vazias = partes.filter((p) => p.pontos === null);
+  const falta = 10000 - partes.reduce((a, p) => a + (p.pontos ?? 0), 0);
+  if (vazias.length === 1 && falta >= 0) vazias[0].pontos = falta;
+  return { modo, partes };
+}
+function erroNaDivisao(d) {
+  if (d.partes.some((p) => Number.isNaN(p.pontos))) return 'Há um percentual inválido.';
+  if (d.partes.some((p) => p.pontos === null)) return 'Preencha os percentuais dos participantes.';
+  return C.erroDivisao(d);
+}
+/** Mostra quanto cabe a cada um enquanto se digita. `valores`: Map pessoaId → valor, ou null. */
+function mostrarPartes(form, d, valores, moeda) {
+  $('.divisao', form).classList.toggle('igual', d.modo === 'igual');
+  for (const l of $$('.pessoa', form)) {
+    const parte = d.partes.find((p) => p.pessoaId === l.dataset.pessoa);
+    const campo = $('.pct', l);
+    campo.hidden = d.modo === 'igual';
+    campo.disabled = !parte;
+    campo.placeholder = !campo.value && parte?.pontos ? D.formatarPercentual(parte.pontos) : '%';
+    $('output', l).textContent = valores?.has(l.dataset.pessoa) ? D.formatar(valores.get(l.dataset.pessoa), moeda) : '';
+  }
+}
+
+// ---------- Nova viagem ----------
+function telaNova() {
+  return h`<div class="placa"><header><h1 class="total">Sua viagem, conta certa</h1></header></div>
+  <main><form id="nova">
+    <p>Controle os gastos do grupo e, para quem quiser, o orçamento de cada um.</p>
+    <label class="campo"><span>Nome da viagem</span><input name="nome" required maxlength="60" autocomplete="off" placeholder="Ex.: Lisboa, julho"></label>
+    <label class="campo"><span>Seu nome</span><input name="eu" required maxlength="40" autocomplete="off"></label>
+    <label class="campo"><span>Demais pessoas, uma por linha</span><textarea name="outros" rows="4" required></textarea></label>
+    <label class="campo"><span>Moeda principal</span><select name="moeda">${opcoesMoeda(D.MOEDAS, 'BRL')}</select>
+      <span class="suave">É nela que os gastos são unificados. Não muda depois.</span></label>
+    <p class="erro" role="alert"></p>
+    <div class="acoes"><button class="botao cheio">Criar viagem</button>
+    <button type="button" class="botao" data-acao="importar">Importar cópia</button>
+    ${ativos('viagem').length > 0 && h`<button type="button" class="botao" data-acao="viagens">Minhas viagens</button>`}</div>
+  </form></main>`;
+}
+const repetido = (nomes) => new Set(nomes.map((n) => n.toLowerCase())).size < nomes.length;
+
+function ligarNova() {
+  const form = $('#nova');
+  aoEnviar(form, async () => {
+    const f = form.elements;
+    const nomes = [f.eu.value, ...f.outros.value.split(/[\n,;]/)].map((n) => n.trim()).filter(Boolean);
+    if (!f.nome.value.trim() || !f.eu.value.trim()) return 'Preencha o nome da viagem e o seu.';
+    if (nomes.length < 2) return 'Inclua pelo menos mais uma pessoa.';
+    if (nomes.some((n) => n.length > 40)) return 'Use nomes de até 40 letras.';
+    if (repetido(nomes)) return 'Há nomes repetidos. Diferencie-os, por exemplo com o sobrenome.';
+    const id = crypto.randomUUID();
+    const agora = Date.now();
+    const salvos = await gravar(
+      { id, tipo: 'viagem', nome: f.nome.value.trim(), moedaBase: f.moeda.value, moedas: [], modoAcerto: 'unificado', orcamento: null },
+      ...nomes.map((n, i) => ({ tipo: 'pessoa', viagemId: id, nome: n, criadoEm: agora + i })),
+    );
+    localStorage.setItem(`eu:${id}`, salvos[1].id);
+    escolherViagem(id);
+    aba = 'viagem';
+    navigator.storage?.persist?.();
+    recado('Viagem criada. Cadastre as outras moedas, se houver.');
+    return null;
+  });
+}
+
+// ---------- Abas ----------
+function telaGastos(v) {
+  const gastos = daViagem('gasto').sort((a, b) => b.data.localeCompare(a.data) || b.criadoEm - a.criadoEm);
+  if (!gastos.length) {
+    return h`<div class="vazio"><h2>Nenhum gasto ainda</h2>
+      <p>Toque em Falar e diga, por exemplo: “jantar, 200 reais, ${nome(pessoas()[0]?.id)} pagou, dividido entre todos”.</p></div>`;
+  }
+  const dias = Map.groupBy ? Map.groupBy(gastos, (g) => g.data) : gastos.reduce((m, g) => m.set(g.data, [...(m.get(g.data) ?? []), g]), new Map());
+  return [...dias].map(([data, lista]) => h`<section><h2 class="dia">${dataPorExtenso(data)}</h2><ul class="linhas">${lista.map((g) => h`
+    <li><button class="item" data-acao="gasto" data-id="${g.id}"><span>${g.descricao}<br><span class="suave">${nome(g.pagadorId)} pagou, ${quantos(g)}</span></span>
+    <span class="num"><strong>${D.formatar(g.valor, g.moeda)}</strong>${g.moeda !== v.moedaBase
+      && h`<br><span class="suave">${D.formatar(C.converter(v, g.valor, g.moeda, v.moedaBase, g.taxa), v.moedaBase)}</span>`}</span></button></li>`)}</ul></section>`);
+}
+function quantos(g) {
+  const partes = g.divisao.partes.filter((p) => g.divisao.modo === 'igual' || p.pontos > 0);
+  if (partes.length === 1) return `só para ${nome(partes[0].pessoaId)}`;
+  return partes.length === pessoas().length ? 'para todos' : `para ${partes.length} pessoas`;
+}
+
+function telaOrcamento(v) {
+  if (!v.orcamento) {
+    return h`<div class="vazio"><h2>Sem orçamento definido</h2>
+      <p>Escolha quem participa, o percentual de cada um e o valor de uma única pessoa. O app calcula o das demais. Quem ficar de fora continua normalmente nos gastos e no acerto.</p>
+      <button class="botao cheio" data-acao="orcamento">Definir orçamento</button></div>`;
+  }
+  const { moeda, divisao } = v.orcamento;
+  const linhas = C.saldosOrcamento(v, daViagem('gasto'));
+  const soma = (k) => linhas.reduce((a, l) => a + l[k], 0);
+  return h`<section><h2>Restam ${D.formatar(soma('saldo'), moeda)} de ${D.formatar(soma('orcado'), moeda)}</h2>
+    ${linhas.map((l) => {
+      const pontos = divisao.partes.find((p) => p.pessoaId === l.pessoaId).pontos;
+      return h`<div class="saldo"><h3>${nome(l.pessoaId)}${pontos !== undefined && h` <span class="suave">${D.formatarPercentual(pontos)}</span>`}</h3>
+      <div class="valor num ${l.saldo < 0 && 'negativo'}">${D.formatar(l.saldo, moeda)}</div>
+      <progress class="${l.saldo < 0 && 'estourou'}" max="${Math.max(l.orcado, 1)}" value="${Math.min(l.gasto, Math.max(l.orcado, 1))}" aria-label="Parte usada do orçamento"></progress>
+      <dl><dt>Orçamento</dt><dd>${D.formatar(l.orcado, moeda)}</dd>
+      <dt>Parte nos gastos</dt><dd>${D.formatar(l.gasto, moeda)}</dd>
+      ${(l.porMoeda.size > 1 || (l.porMoeda.size && !l.porMoeda.has(moeda))) && [...l.porMoeda].map(([m, val]) => h`<dt class="suave">em ${m}</dt><dd class="suave">${D.formatar(val, m)}</dd>`)}
+      <dt class="suave">Desembolsou (não altera o saldo)</dt><dd class="suave">${D.formatar(l.desembolsado, moeda)}</dd></dl></div>`;
+    })}
+    <button class="botao" data-acao="orcamento">Alterar orçamento</button></section>`;
+}
+
+function telaAcerto(v) {
+  const pagamentos = daViagem('pagamento').sort((a, b) => b.criadoEm - a.criadoEm);
+  const gastos = daViagem('gasto');
+  const blocos = C.acerto(v, gastos, pagamentos, v.modoAcerto);
+  const travado = pagamentos.length > 0;
+  return h`<section><div class="segmentos" role="radiogroup" aria-label="Como acertar">
+      <label><input type="radio" name="modoAcerto" value="unificado" ${v.modoAcerto === 'unificado' && 'checked'} ${travado && 'disabled'}>Tudo em ${v.moedaBase}</label>
+      <label><input type="radio" name="modoAcerto" value="porMoeda" ${v.modoAcerto === 'porMoeda' && 'checked'} ${travado && 'disabled'}>Por moeda</label></div>
+    ${travado && h`<p class="suave">Para trocar a forma de acerto, exclua antes os pagamentos registrados.</p>`}</section>
+    ${!blocos.length && h`<div class="vazio"><h2>Nada a acertar</h2><p>O acerto aparece assim que houver gastos.</p></div>`}
+    ${blocos.map((b) => h`<section><h2>${b.transferencias.length ? `Quem paga a quem, em ${b.moeda}` : `Tudo acertado em ${b.moeda}`}</h2>
+      <ul class="linhas">${b.transferencias.map((t) => h`<li class="item"><span>${nome(t.de)} paga a ${nome(t.para)}<br><strong class="num">${D.formatar(t.valor, b.moeda)}</strong></span>
+        <button class="botao curto" data-acao="pagar" data-de="${t.de}" data-para="${t.para}" data-valor="${t.valor}" data-moeda="${b.moeda}">Já pagou</button></li>`)}</ul>
+      <details><summary>Ver a conta de cada um</summary>${b.linhas.map((l) => h`<div class="saldo"><h3>${nome(l.pessoaId)}</h3><dl>
+        <dt>Pagou em gastos</dt><dd>${D.formatar(l.pago, b.moeda)}</dd><dt>Parte que lhe cabe</dt><dd>${D.formatar(l.parte, b.moeda)}</dd>
+        ${l.transferido !== 0 && h`<dt>${l.transferido > 0 ? 'Já pagou no acerto' : 'Já recebeu no acerto'}</dt><dd>${D.formatar(Math.abs(l.transferido), b.moeda)}</dd>`}
+        <dt><strong>${l.saldo > 0 ? 'A receber' : l.saldo < 0 ? 'A pagar' : 'Quite'}</strong></dt><dd><strong>${D.formatar(Math.abs(l.saldo), b.moeda)}</strong></dd></dl></div>`)}</details></section>`)}
+    ${travado && h`<section><h2>Pagamentos registrados</h2><ul class="linhas">${pagamentos.map((p) => h`<li class="item">
+      <span>${nome(p.de)} pagou a ${nome(p.para)}<br><span class="suave num">${D.formatar(p.valor, p.moeda)}, ${dataPorExtenso(p.data).toLowerCase()}</span></span>
+      <button class="botao curto perigo" data-acao="excluir" data-id="${p.id}">Excluir</button></li>`)}</ul></section>`}`;
+}
+
+function telaViagem(v) {
+  const lista = pessoas();
+  return h`<section><h2>Moedas e taxas</h2>
+      <p class="suave">Principal: ${v.moedaBase}. Mudar uma taxa recalcula todos os gastos nessa moeda, menos os que têm taxa própria.</p>
+      ${v.moedas.map((m) => h`<div class="moeda"><label for="taxa-${m.codigo}">1 ${m.codigo} em ${v.moedaBase}<br><span class="suave">${D.nomeMoeda(m.codigo)}</span></label>
+        <input id="taxa-${m.codigo}" data-taxa="${m.codigo}" inputmode="decimal" autocomplete="off" value="${String(m.taxa).replace('.', ',')}">
+        <button class="botao curto perigo" data-acao="tirarMoeda" data-id="${m.codigo}" aria-label="Remover ${m.codigo}">Remover</button></div>`)}
+      <button class="botao" data-acao="moeda">Adicionar moeda</button></section>
+    <section><h2>Pessoas</h2><ul class="linhas">${lista.map((p) => h`<li><button class="item" data-acao="pessoa" data-id="${p.id}"><span>${p.nome}</span><span class="suave">${p.id === euId() ? 'Você' : 'Editar'}</span></button></li>`)}</ul>
+      <button class="botao" data-acao="pessoa">Adicionar pessoa</button>
+      <label class="campo"><span>Quem é você neste celular</span><select id="eu"><option value="">Não informado</option>${opcoesPessoa(lista, euId())}</select>
+      <span class="suave">Assim o app entende “eu paguei” no lançamento por voz.</span></label></section>
+    <section><h2>Cópia dos dados</h2>
+      <p>Os dados ficam só neste celular. Exporte uma cópia de vez em quando: limpar os dados do navegador apaga tudo.</p>
+      <p class="suave">Outra pessoa também pode importar a sua cópia; o app junta os lançamentos dos dois.</p>
+      <div class="acoes"><button class="botao cheio" data-acao="exportar">Exportar cópia</button><button class="botao" data-acao="importar">Importar cópia</button></div></section>
+    <section><h2>Esta viagem</h2><div class="acoes"><button class="botao" data-acao="renomear">Renomear</button><button class="botao perigo" data-acao="excluirViagem">Excluir viagem</button></div></section>`;
+}
+
+const ABAS = { gastos: ['Gastos', telaGastos], orcamento: ['Orçamento', telaOrcamento], acerto: ['Acerto', telaAcerto], viagem: ['Viagem', telaViagem] };
+
+function desenhar() {
+  const v = viagemAtual();
+  if (!v) { app.innerHTML = telaNova(); ligarNova(); return; }
+  const t = C.totais(v, daViagem('gasto'));
+  const varias = t.porMoeda.size > 1 || (t.porMoeda.size === 1 && !t.porMoeda.has(v.moedaBase));
+  app.innerHTML = h`<div class="placa"><header><button class="troca" data-acao="viagens">${v.nome}</button>
+      <h1 class="total num">${D.formatar(t.unificado, v.moedaBase)}</h1>
+      <div>gastos do grupo</div>
+      ${varias && h`<div class="moedas num">${[...t.porMoeda].map(([m, val]) => h`<span>${D.formatar(val, m)}</span>`)}</div>`}</header></div>
+    <main>${ABAS[aba][1](v)}</main>
+    <div class="base">${aba === 'gastos' && h`<div class="lancar"><button class="voz" data-acao="voz">${ICONE_MIC}Falar</button><button data-acao="gasto">Digitar</button></div>`}
+    <nav class="abas" aria-label="Seções"><div>${Object.entries(ABAS).map(([k, [rotulo]]) => h`<button data-aba="${k}" ${k === aba && new Html('aria-current="page"')}>${rotulo}</button>`)}</div></nav></div>`;
+}
+
+// ---------- Folhas ----------
+function folhaGasto(gasto, rascunho = null) {
+  const v = viagemAtual();
+  const lista = pessoas();
+  const ultimo = daViagem('gasto').sort((a, b) => b.criadoEm - a.criadoEm)[0];
+  const g = gasto ?? rascunho ?? {
+    descricao: '', valor: null, moeda: ultimo?.moeda ?? v.moedaBase, taxa: null, data: diaRelativo(0), pagadorId: euId(),
+    divisao: { modo: 'igual', partes: lista.map((p) => ({ pessoaId: p.id })) },
+  };
+  abrirFolha(h`<form id="f-gasto" autocomplete="off"><h2 id="folha-titulo">${gasto ? 'Alterar gasto' : rascunho ? 'Confira antes de salvar' : 'Novo gasto'}</h2>
+    ${rascunho && h`<div class="aviso"><p>“${rascunho.frase}”</p>${rascunho.avisos.length > 0 && h`<ul>${rascunho.avisos.map((a) => h`<li>${a}</li>`)}</ul>`}</div>`}
+    <label class="campo"><span>Descrição</span><input name="descricao" required maxlength="100" value="${g.descricao}"></label>
+    <div class="par"><label class="campo"><span>Valor</span><input name="valor" required inputmode="decimal" value="${g.valor ? D.paraCampo(g.valor, g.moeda ?? v.moedaBase) : ''}"></label>
+    <label class="campo"><span>Moeda</span><select name="moeda" required>${!g.moeda && h`<option value="">Escolha</option>`}${opcoesMoeda(codigos(v), g.moeda)}</select></label></div>
+    <label class="campo" id="campo-taxa"><span>Taxa só deste gasto (opcional)</span><input name="taxa" inputmode="decimal" value="${g.taxa ? String(g.taxa).replace('.', ',') : ''}"><span class="suave" id="ajuda-taxa"></span></label>
+    <div class="par"><label class="campo"><span>Quem pagou</span><select name="pagador" required><option value="">Escolha</option>${opcoesPessoa(lista, g.pagadorId)}</select></label>
+    <label class="campo"><span>Data</span><input type="date" name="data" required value="${g.data}"></label></div>
+    ${campoDivisao('Quem participa', lista, g.divisao)}
+    ${rodape('Salvar', gasto && h`<button type="button" class="botao perigo" data-acao="excluir" data-id="${gasto.id}">Excluir</button>`)}</form>`);
+  const form = $('#f-gasto');
+  const f = form.elements;
+  const atualizar = () => {
+    const moeda = f.moeda.value;
+    const estrangeira = Boolean(moeda) && moeda !== v.moedaBase;
+    $('#campo-taxa').hidden = !estrangeira;
+    const valor = moeda ? D.lerValor(f.valor.value, moeda) : null;
+    if (estrangeira) {
+      const padrao = C.taxaPadrao(v, moeda);
+      const taxa = f.taxa.value.trim() ? D.lerTaxa(f.taxa.value) : padrao;
+      f.taxa.placeholder = `${String(padrao).replace('.', ',')} (padrão da viagem)`;
+      $('#ajuda-taxa').textContent = valor && taxa ? `Equivale a ${D.formatar(C.converter(v, valor, moeda, v.moedaBase, taxa), v.moedaBase)}.` : `Quanto vale 1 ${moeda} em ${v.moedaBase}.`;
+    }
+    const d = lerDivisao(form);
+    mostrarPartes(form, d, valor && !erroNaDivisao(d) ? C.dividir(valor, d) : null, moeda);
+  };
+  form.addEventListener('input', atualizar);
+  atualizar();
+  aoEnviar(form, async () => {
+    const moeda = f.moeda.value;
+    const valor = D.lerValor(f.valor.value, moeda);
+    if (!f.descricao.value.trim()) return 'Escreva a descrição.';
+    if (!valor) return D.casas(moeda) ? 'Valor inválido. Use, por exemplo, 45,90.' : `Valor inválido. ${moeda} não tem centavos.`;
+    const temTaxa = moeda !== v.moedaBase && f.taxa.value.trim();
+    const taxa = temTaxa ? D.lerTaxa(f.taxa.value) : null;
+    if (temTaxa && !taxa) return 'Taxa inválida.';
+    const divisao = lerDivisao(form);
+    const erro = erroNaDivisao(divisao);
+    if (erro) return erro;
+    await gravar({
+      ...(gasto ?? { tipo: 'gasto', viagemId }), descricao: f.descricao.value.trim(), valor, moeda, taxa,
+      data: f.data.value, pagadorId: f.pagador.value, divisao,
+    });
+    recado(gasto ? 'Gasto alterado.' : 'Gasto salvo.');
+    return null;
+  });
+}
+
+function folhaVoz() {
+  const v = viagemAtual();
+  const Reconhecimento = globalThis.SpeechRecognition ?? globalThis.webkitSpeechRecognition;
+  const [a, b] = pessoas();
+  abrirFolha(h`<form id="f-voz"><h2 id="folha-titulo">Lançar por voz</h2>
+    <button type="button" class="ouvindo" id="ouvir" ${!Reconhecimento && 'hidden'}>${ICONE_MIC}<span>Tocar para falar</span></button>
+    ${!Reconhecimento && h`<p class="aviso">Este navegador não reconhece voz diretamente. Toque no campo abaixo e use o microfone do teclado, ou abra o app no Chrome.</p>`}
+    <label class="campo"><span>O que o app entendeu</span><textarea name="frase" rows="3" placeholder="Você também pode escrever aqui"></textarea></label>
+    <p class="suave">Diga o quê, o valor com a moeda, quem pagou e quem participa. Ex.: “jantar, 200 euros, ${a?.nome} pagou, dividido entre todos” ou “táxi, 30 reais, eu paguei, ${a?.nome} 60% e ${b?.nome} 40%”.</p>
+    <p class="erro" role="alert"></p>
+    <div class="rodape"><button type="button" class="botao" data-fechar>Cancelar</button><button class="botao cheio">Continuar</button></div></form>`);
+  const form = $('#f-voz');
+  const campo = form.elements.frase;
+  const erro = $('.erro', form);
+  const continuar = () => {
+    const frase = campo.value.trim();
+    if (!frase) { erro.textContent = 'Fale ou escreva o gasto.'; return; }
+    const r = interpretar(frase, { pessoas: pessoas(), moedas: codigos(v), moedaPadrao: v.moedaBase, euId: euId() });
+    folhaGasto(null, { ...r, frase, taxa: null, data: diaRelativo(r.diasAtras) });
+  };
+  form.addEventListener('submit', (e) => { e.preventDefault(); continuar(); });
+  if (!Reconhecimento) { campo.focus(); return; }
+
+  const botao = $('#ouvir');
+  let sessao = null;
+  const situacao = (ativo) => {
+    botao.classList.toggle('ativo', ativo);
+    $('span', botao).textContent = ativo ? 'Ouvindo… toque para parar' : 'Tocar para falar';
+  };
+  const MENSAGENS = {
+    'not-allowed': 'O microfone está bloqueado. Libere-o nas permissões do site ou escreva abaixo.',
+    'service-not-allowed': 'O reconhecimento de voz está bloqueado neste aparelho. Escreva no campo ou use o microfone do teclado.',
+    network: 'Sem conexão para reconhecer a voz. Escreva no campo ou use o microfone do teclado.',
+    'no-speech': 'Não ouvi nada. Tente de novo.',
+    'audio-capture': 'Não encontrei um microfone.',
+  };
+  const ouvir = () => {
+    const s = new Reconhecimento();
+    let ouviu = false;
+    let falhou = false;
+    s.lang = 'pt-BR';
+    s.interimResults = true;
+    s.continuous = false;
+    s.onresult = (e) => {
+      if (sessao !== s) return;
+      // O Chrome do Android repete o texto acumulado em resultados sucessivos: vale só o último.
+      campo.value = e.results[e.results.length - 1][0].transcript.trim();
+      ouviu = Boolean(campo.value);
+    };
+    s.onerror = (e) => {
+      if (sessao !== s) return;
+      falhou = true;
+      erro.textContent = MENSAGENS[e.error] ?? 'Não consegui reconhecer a voz. Tente de novo ou escreva.';
+    };
+    s.onend = () => {
+      if (sessao !== s) return;
+      sessao = null;
+      situacao(false);
+      if (ouviu && !falhou) continuar();
+    };
+    sessao = s;
+    erro.textContent = '';
+    try { s.start(); situacao(true); } catch { sessao = null; erro.textContent = 'Não consegui ligar o microfone.'; }
+  };
+  const cancelar = () => { const s = sessao; sessao = null; s?.abort(); situacao(false); };
+  botao.onclick = () => (sessao ? sessao.stop() : ouvir());
+  campo.addEventListener('input', cancelar);
+  aoFechar = cancelar;
+  ouvir();
+}
+
+function folhaOrcamento() {
+  const v = viagemAtual();
+  const lista = pessoas();
+  const o = v.orcamento;
+  const inicial = euId() ? [{ pessoaId: euId() }] : [];
+  abrirFolha(h`<form id="f-orc" autocomplete="off"><h2 id="folha-titulo">Orçamento</h2>
+    ${campoDivisao('Quem participa do orçamento', lista, o?.divisao ?? { modo: 'percentual', partes: inicial })}
+    <label class="campo"><span>Pessoa cujo valor você vai informar</span><select name="referencia" required></select></label>
+    <div class="par"><label class="campo"><span>Valor dessa pessoa</span><input name="valor" required inputmode="decimal" value="${o ? D.paraCampo(o.valorReferencia, o.moeda) : ''}"></label>
+    <label class="campo"><span>Moeda</span><select name="moeda">${opcoesMoeda(codigos(v), o?.moeda ?? v.moedaBase)}</select></label></div>
+    <p id="total-orc"></p>
+    ${rodape('Salvar', o && h`<button type="button" class="botao perigo" data-acao="excluirOrcamento">Remover</button>`)}</form>`);
+  const form = $('#f-orc');
+  const f = form.elements;
+  let referencia = o?.referenciaId ?? euId();
+  const montar = () => {
+    const divisao = lerDivisao(form);
+    const valorReferencia = D.lerValor(f.valor.value, f.moeda.value);
+    const parte = divisao.partes.find((p) => p.pessoaId === f.referencia.value);
+    const erro = erroNaDivisao(divisao) ?? (!parte ? 'Escolha a pessoa de referência.'
+      : parte.pontos === 0 ? 'A pessoa de referência precisa ter percentual maior que zero.'
+        : !valorReferencia ? 'Informe um valor válido.' : null);
+    return { erro, orcamento: { moeda: f.moeda.value, divisao, referenciaId: f.referencia.value, valorReferencia } };
+  };
+  const atualizar = (e) => {
+    if (e?.target === f.referencia) referencia = f.referencia.value;
+    const participantes = lista.filter((p) => $(`#part-${p.id}`).checked);
+    if (!participantes.some((p) => p.id === referencia)) referencia = participantes[0]?.id;
+    f.referencia.innerHTML = h`${opcoesPessoa(participantes, referencia)}`;
+    const { erro, orcamento } = montar();
+    const r = erro ? null : C.calcularOrcamento(orcamento);
+    mostrarPartes(form, orcamento.divisao, r?.porPessoa, orcamento.moeda);
+    $('#total-orc').innerHTML = r ? h`Total: <strong>${D.formatar(r.total, orcamento.moeda)}</strong>` : '';
+  };
+  form.addEventListener('input', atualizar);
+  atualizar();
+  aoEnviar(form, async () => {
+    const { erro, orcamento } = montar();
+    if (erro) return erro;
+    await alterarViagem({ orcamento });
+    return null;
+  });
+}
+
+function folhaPessoa(id) {
+  const p = registros.get(id);
+  const livre = p && !pessoasEmUso().has(id) && pessoas().length > 2;
+  abrirFolha(h`<form id="f-pessoa"><h2 id="folha-titulo">${p ? 'Editar pessoa' : 'Adicionar pessoa'}</h2>
+    <label class="campo"><span>Nome</span><input name="nome" required maxlength="40" autocomplete="off" value="${p?.nome}"></label>
+    ${p ? !livre && h`<p class="suave">Não pode ser excluída: há lançamentos ou orçamento com ela, ou restariam menos de duas pessoas.</p>`
+      : h`<p class="suave">Os gastos já lançados não mudam.</p>`}
+    ${rodape('Salvar', livre && h`<button type="button" class="botao perigo" data-acao="excluir" data-id="${id}">Excluir</button>`)}</form>`);
+  const form = $('#f-pessoa');
+  aoEnviar(form, async () => {
+    const n = form.elements.nome.value.trim();
+    if (!n) return 'Escreva o nome.';
+    if (repetido([n, ...pessoas().filter((x) => x.id !== id).map((x) => x.nome)])) return 'Já existe alguém com esse nome.';
+    await gravar({ ...(p ?? { tipo: 'pessoa', viagemId }), nome: n });
+    return null;
+  });
+}
+
+function folhaMoeda() {
+  const v = viagemAtual();
+  abrirFolha(h`<form id="f-moeda"><h2 id="folha-titulo">Adicionar moeda</h2>
+    <label class="campo"><span>Moeda</span><select name="moeda">${opcoesMoeda(D.MOEDAS.filter((m) => !codigos(v).includes(m)))}</select></label>
+    <label class="campo"><span id="rotulo-taxa"></span><input name="taxa" required inputmode="decimal" autocomplete="off" placeholder="Ex.: 6,25"></label>${rodape('Adicionar')}</form>`);
+  const form = $('#f-moeda');
+  const f = form.elements;
+  const rotulo = () => { $('#rotulo-taxa').textContent = `Quanto vale 1 ${f.moeda.value} em ${v.moedaBase}`; };
+  f.moeda.onchange = rotulo;
+  rotulo();
+  aoEnviar(form, async () => {
+    const taxa = D.lerTaxa(f.taxa.value);
+    if (!taxa) return 'Taxa inválida. Use, por exemplo, 6,25.';
+    await alterarViagem({ moedas: [...v.moedas, { codigo: f.moeda.value, taxa }] });
+    return null;
+  });
+}
+
+function folhaViagens() {
+  abrirFolha(h`<h2 id="folha-titulo">Minhas viagens</h2><ul class="linhas">${ativos('viagem').sort((a, b) => b.criadoEm - a.criadoEm).map((v) => h`
+    <li><button class="item" data-acao="abrirViagem" data-id="${v.id}"><span>${v.nome}</span><span class="suave">${v.id === viagemId && 'Aberta'}</span></button></li>`)}</ul>
+    <div class="rodape"><button class="botao" data-fechar>Fechar</button><button class="botao cheio" data-acao="novaViagem">Nova viagem</button></div>`);
+}
+
+function folhaRenomear() {
+  abrirFolha(h`<form id="f-nome"><h2 id="folha-titulo">Renomear viagem</h2><label class="campo"><span>Nome</span>
+    <input name="nome" required maxlength="60" autocomplete="off" value="${viagemAtual().nome}"></label>${rodape('Salvar')}</form>`);
+  const form = $('#f-nome');
+  aoEnviar(form, async () => {
+    const n = form.elements.nome.value.trim();
+    if (!n) return 'Escreva o nome.';
+    await alterarViagem({ nome: n });
+    return null;
+  });
+}
+
+// ---------- Cópia dos dados ----------
+async function exportar() {
+  const nomeArquivo = `viagens-${diaRelativo(0)}.json`;
+  const conteudo = gerarCopia([...registros.values()]);
+  // O compartilhamento do Android só aceita alguns tipos de arquivo; .txt é um deles.
+  const arquivo = new File([conteudo], nomeArquivo.replace('.json', '.txt'), { type: 'text/plain' });
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [arquivo] })) {
+    try { await navigator.share({ files: [arquivo] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([conteudo], { type: 'application/json' }));
+  a.download = nomeArquivo;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+function importar() {
+  const campo = document.createElement('input');
+  campo.type = 'file';
+  campo.accept = '.json,.txt,application/json,text/plain';
+  campo.onchange = async () => {
+    try {
+      const conteudo = await campo.files[0].text();
+      let juntos = lerCopia(conteudo, [...registros.values()]);
+      // Viagem excluída aqui, mas presente no arquivo: pergunta em vez de ignorar em silêncio.
+      const vivas = new Set(JSON.parse(conteudo).registros.filter((r) => r.tipo === 'viagem' && !r.excluido).map((r) => r.id));
+      const voltar = juntos.filter((r) => r.excluido && vivas.has(r.id));
+      if (voltar.length && confirm(`Você excluiu ${voltar.map((r) => `“${r.nome}”`).join(', ')} neste celular. Restaurar?`)) {
+        juntos = juntos.map((r) => (voltar.includes(r) ? { ...r, excluido: false, alteradoEm: Math.max(Date.now(), r.alteradoEm + 1) } : r));
+      }
+      await banco.gravar(juntos);
+      registros = new Map(juntos.map((r) => [r.id, r]));
+      if (!viagemAtual()) escolherViagem(ativos('viagem').find((v) => vivas.has(v.id))?.id ?? null);
+      desenhar();
+      recado('Cópia importada.');
+    } catch (e) { recado(e.message); }
+  };
+  campo.click();
+}
+
+// ---------- Ações ----------
+const ACOES = {
+  gasto: ({ id }) => folhaGasto(id ? registros.get(id) : null),
+  voz: folhaVoz,
+  orcamento: folhaOrcamento,
+  pessoa: ({ id }) => folhaPessoa(id),
+  moeda: folhaMoeda,
+  viagens: folhaViagens,
+  renomear: folhaRenomear,
+  exportar,
+  importar,
+  abrirViagem: ({ id }) => { escolherViagem(id); folha.close(); desenhar(); },
+  novaViagem: () => { escolherViagem(null); folha.close(); desenhar(); },
+  async excluir({ id }) {
+    const r = registros.get(id);
+    await gravar({ ...r, excluido: true });
+    folha.close();
+    desenhar();
+    recado('Excluído.', 'Desfazer', async () => { await gravar({ ...registros.get(id), excluido: false }); desenhar(); });
+  },
+  async excluirOrcamento() {
+    if (!confirm('Remover o orçamento? Os gastos continuam.')) return;
+    await alterarViagem({ orcamento: null });
+    folha.close();
+    desenhar();
+  },
+  async excluirViagem() {
+    const v = viagemAtual();
+    if (!confirm(`Excluir “${v.nome}” e todos os seus gastos?`)) return;
+    await gravar({ ...v, excluido: true });
+    escolherViagem(ativos('viagem')[0]?.id ?? null);
+    desenhar();
+    recado('Viagem excluída.', 'Desfazer', async () => {
+      await gravar({ ...registros.get(v.id), excluido: false });
+      escolherViagem(v.id);
+      desenhar();
+    });
+  },
+  async tirarMoeda({ id }) {
+    const v = viagemAtual();
+    // Conta também excluídos: "Desfazer" ou uma cópia pode trazê-los de volta.
+    const uso = v.orcamento?.moeda === id || [...registros.values()].some((r) => r.viagemId === viagemId && r.moeda === id);
+    if (uso) { recado(`${id} já foi usada em lançamentos ou no orçamento.`); return; }
+    await alterarViagem({ moedas: v.moedas.filter((m) => m.codigo !== id) });
+    desenhar();
+  },
+  async pagar({ de, para, valor, moeda }) {
+    const [p] = await gravar({ tipo: 'pagamento', viagemId, de, para, valor: Number(valor), moeda, data: diaRelativo(0) });
+    desenhar();
+    recado('Pagamento registrado.', 'Desfazer', async () => { await gravar({ ...p, excluido: true }); desenhar(); });
+  },
+};
+document.addEventListener('click', (e) => {
+  const troca = e.target.closest('[data-aba]');
+  if (troca) { aba = troca.dataset.aba; if (!$('#recado').dataset.fixo) $('#recado').hidden = true; desenhar(); scrollTo(0, 0); return; }
+  const el = e.target.closest('[data-acao]');
+  if (el) ACOES[el.dataset.acao](el.dataset);
+});
+app.addEventListener('change', async (e) => {
+  const { target: el } = e;
+  if (el.id === 'eu') { localStorage.setItem(`eu:${viagemId}`, el.value); desenhar(); }
+  if (el.name === 'modoAcerto') { await alterarViagem({ modoAcerto: el.value }); desenhar(); }
+  if (el.dataset.taxa) {
+    const taxa = D.lerTaxa(el.value);
+    const v = viagemAtual();
+    if (taxa) await alterarViagem({ moedas: v.moedas.map((m) => (m.codigo === el.dataset.taxa ? { ...m, taxa } : m)) });
+    recado(taxa ? 'Taxa atualizada.' : 'Taxa inválida; mantive a anterior.');
+    // Só o cabeçalho e o campo mudam; redesenhar no próximo quadro não rouba o toque em andamento.
+    if (!taxa) el.value = String(v.moedas.find((m) => m.codigo === el.dataset.taxa).taxa).replace('.', ',');
+    else $('.placa .total').textContent = D.formatar(C.totais(viagemAtual(), daViagem('gasto')).unificado, v.moedaBase);
+  }
+});
+
+// ---------- Início ----------
+async function iniciar() {
+  try {
+    banco = await abrirBanco();
+    registros = new Map((await banco.carregar()).map((r) => [r.id, r]));
+  } catch {
+    app.innerHTML = h`<main><h1>Não consegui abrir os dados</h1><p>O navegador bloqueou o armazenamento. Saia do modo anônimo e abra de novo.</p></main>`;
+    return;
+  }
+  if (!viagemAtual()) escolherViagem(ativos('viagem')[0]?.id ?? null);
+  desenhar();
+  if (!('serviceWorker' in navigator)) return;
+  const registro = await navigator.serviceWorker.register('sw.js').catch(() => null);
+  if (!registro) return;
+  const avisar = () => recado('Há uma versão nova do app.', 'Atualizar', () => {
+    navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
+    registro.waiting?.postMessage('ativar');
+  }, true);
+  if (registro.waiting && navigator.serviceWorker.controller) avisar();
+  registro.addEventListener('updatefound', () => {
+    const novo = registro.installing;
+    novo.addEventListener('statechange', () => { if (novo.state === 'installed' && navigator.serviceWorker.controller) avisar(); });
+  });
+}
+iniciar();
