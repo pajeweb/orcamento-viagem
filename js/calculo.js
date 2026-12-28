@@ -78,12 +78,10 @@ export function totais(viagem, gastos) {
 }
 
 /**
- * Saldo de quem tem orçamento. O que reduz o saldo é a parte que cabe à pessoa em cada gasto;
+ * Saldo de quem participa de um orçamento (a viagem pode ter vários, um por subgrupo). O que reduz o saldo é a parte que cabe à pessoa em cada gasto;
  * o que ela desembolsou aparece à parte, apenas como informação.
  */
-export function saldosOrcamento(viagem, gastos) {
-  const orc = viagem.orcamento;
-  if (!orc) return [];
+export function saldosOrcamento(viagem, orc, gastos) {
   const { porPessoa } = calcularOrcamento(orc);
   const linhas = new Map(orc.divisao.partes.map(({ pessoaId }) => [pessoaId, {
     pessoaId, orcado: porPessoa.get(pessoaId), gasto: 0, desembolsado: 0, porMoeda: new Map(),

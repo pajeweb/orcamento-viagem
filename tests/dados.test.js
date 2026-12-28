@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mesclar, gerarCopia, lerCopia } from '../js/dados.js';
+import { migrar, mesclar, gerarCopia, lerCopia } from '../js/dados.js';
 
 const base = { criadoEm: 1, alteradoEm: 1, excluido: false };
-const viagem = { ...base, id: 'v', tipo: 'viagem', nome: 'Lisboa', moedaBase: 'BRL', moedas: [], modoAcerto: 'unificado', orcamento: null };
+const viagem = { ...base, id: 'v', tipo: 'viagem', nome: 'Lisboa', moedaBase: 'BRL', moedas: [], modoAcerto: 'unificado' };
 const ana = { ...base, id: 'a', tipo: 'pessoa', viagemId: 'v', nome: 'Ana' };
 const gasto = {
   ...base, id: 'g', tipo: 'gasto', viagemId: 'v', descricao: 'Café', valor: 500, moeda: 'BRL', taxa: null,
@@ -34,4 +34,18 @@ test('cópia inválida é recusada', () => {
   for (const ruim of [{ valor: 1.5 }, { valor: '5' }, { moeda: 'EUR' }, { moeda: '<b>' }, { divisao: { modo: 'igual', partes: [] } }]) {
     assert.throws(() => lerCopia(gerarCopia([viagem, ana, { ...gasto, ...ruim }]), []), /danificada/);
   }
+});
+
+test('orçamento único da primeira versão vira registro próprio, igual em qualquer aparelho', () => {
+  const orcamento = { moeda: 'BRL', divisao: { modo: 'igual', partes: [{ pessoaId: 'a' }] }, referenciaId: 'a', valorReferencia: 1000 };
+  const antigos = [{ ...viagem, orcamento }, ana];
+  const novos = migrar(antigos);
+  assert.deepEqual(novos.map((r) => r.tipo), ['viagem', 'orcamento', 'pessoa']);
+  assert.ok(!('orcamento' in novos[0]));
+  assert.equal(novos[1].valorReferencia, 1000);
+  assert.deepEqual(migrar(novos), novos);
+  assert.deepEqual(migrar([{ ...viagem, orcamento: null }]), [viagem]);
+  const copiaV1 = JSON.stringify({ formato: 'orcamento-viagem', versao: 1, registros: antigos });
+  assert.deepEqual(lerCopia(copiaV1, novos), novos);
+  assert.throws(() => lerCopia(gerarCopia([viagem, ana, { ...novos[1], referenciaId: 'x' }]), []), /danificada/);
 });

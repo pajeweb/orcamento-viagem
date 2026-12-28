@@ -5,6 +5,20 @@ import { erroDivisao } from './calculo.js';
 
 const FORMATO = 'orcamento-viagem';
 
+/**
+ * Na primeira versão havia um só orçamento, dentro da viagem. Agora cada orçamento é um registro próprio.
+ * O id é derivado do da viagem para que dois aparelhos convertam para o mesmo registro.
+ */
+export const migrar = (registros) => registros.flatMap((r) => {
+  if (r?.tipo !== 'viagem' || !('orcamento' in r)) return [r];
+  const { orcamento, ...viagem } = r;
+  if (!orcamento) return [viagem];
+  return [viagem, {
+    ...orcamento, id: `orcamento-${r.id}`, tipo: 'orcamento', viagemId: r.id, nome: 'Orçamento',
+    criadoEm: r.criadoEm, alteradoEm: r.alteradoEm, excluido: false,
+  }];
+});
+
 /** Junta duas coleções: para cada id, vale a versão alterada por último. */
 export function mesclar(locais, recebidos) {
   const mapa = new Map(locais.map((r) => [r.id, r]));
@@ -20,7 +34,7 @@ export function mesclar(locais, recebidos) {
   return [...mapa.values()];
 }
 
-export const gerarCopia = (registros) => JSON.stringify({ formato: FORMATO, versao: 1, registros }, null, 1);
+export const gerarCopia = (registros) => JSON.stringify({ formato: FORMATO, versao: 2, registros }, null, 1);
 
 const texto = (v, max = 200) => typeof v === 'string' && v.length > 0 && v.length <= max;
 const inteiro = (v) => Number.isInteger(v) && v > 0 && v <= VALOR_MAXIMO;
@@ -32,12 +46,12 @@ const divisaoValida = (d) => ['igual', 'percentual'].includes(d?.modo) && Array.
   && d.partes.every((p) => texto(p?.pessoaId)
     && (d.modo === 'igual' || (Number.isInteger(p.pontos) && p.pontos >= 0 && p.pontos <= 10000)))
   && erroDivisao(d) === null;
-const orcamentoValido = (o) => o === null || (moedaValida(o?.moeda) && divisaoValida(o.divisao) && inteiro(o.valorReferencia)
-  && o.divisao.partes.some((p) => p.pessoaId === o.referenciaId && (o.divisao.modo === 'igual' || p.pontos > 0)));
 
 const VALIDAR = {
   viagem: (r) => texto(r.nome) && moedaValida(r.moedaBase) && ['unificado', 'porMoeda'].includes(r.modoAcerto)
-    && Array.isArray(r.moedas) && r.moedas.every((m) => moedaValida(m?.codigo) && taxaValida(m.taxa)) && orcamentoValido(r.orcamento),
+    && Array.isArray(r.moedas) && r.moedas.every((m) => moedaValida(m?.codigo) && taxaValida(m.taxa)),
+  orcamento: (r) => texto(r.viagemId) && texto(r.nome) && moedaValida(r.moeda) && divisaoValida(r.divisao) && inteiro(r.valorReferencia)
+    && r.divisao.partes.some((p) => p.pessoaId === r.referenciaId && (r.divisao.modo === 'igual' || p.pontos > 0)),
   pessoa: (r) => texto(r.viagemId) && texto(r.nome),
   gasto: (r) => texto(r.viagemId) && texto(r.descricao) && inteiro(r.valor) && moedaValida(r.moeda)
     && (r.taxa === null || taxaValida(r.taxa)) && dataValida(r.data) && texto(r.pagadorId) && divisaoValida(r.divisao),
@@ -49,14 +63,15 @@ export function lerCopia(conteudo, locais) {
   let copia;
   try { copia = JSON.parse(conteudo); } catch { throw new Error('Este arquivo não é uma cópia do app.'); }
   if (copia?.formato !== FORMATO || !Array.isArray(copia.registros)) throw new Error('Este arquivo não é uma cópia do app.');
-  if (copia.versao !== 1) throw new Error('Esta cópia é de uma versão mais nova do app. Atualize o app primeiro.');
+  if (![1, 2].includes(copia.versao)) throw new Error('Esta cópia é de uma versão mais nova do app. Atualize o app primeiro.');
   const danificada = new Error('A cópia está danificada; nada foi importado.');
-  for (const r of copia.registros) {
+  const recebidos = migrar(copia.registros);
+  for (const r of recebidos) {
     const ok = r && texto(r.id) && Object.hasOwn(VALIDAR, r.tipo) && Number.isFinite(r.criadoEm)
       && Number.isFinite(r.alteradoEm) && typeof r.excluido === 'boolean' && VALIDAR[r.tipo](r);
     if (!ok) throw danificada;
   }
-  const juntos = mesclar(locais, copia.registros);
+  const juntos = mesclar(locais, recebidos);
   const porId = new Map(juntos.map((r) => [r.id, r]));
   const pessoaDe = (id, viagemId) => porId.get(id)?.tipo === 'pessoa' && porId.get(id).viagemId === viagemId;
   for (const r of juntos) {
@@ -65,10 +80,9 @@ export function lerCopia(conteudo, locais) {
     const temMoeda = (m) => m === viagem.moedaBase || viagem.moedas.some((x) => x.codigo === m);
     const ids = r.tipo === 'gasto' ? [r.pagadorId, ...r.divisao.partes.map((p) => p.pessoaId)]
       : r.tipo === 'pagamento' ? [r.de, r.para]
-        : r.tipo === 'viagem' && r.orcamento ? r.orcamento.divisao.partes.map((p) => p.pessoaId) : [];
+        : r.tipo === 'orcamento' ? r.divisao.partes.map((p) => p.pessoaId) : [];
     if (!ids.every((id) => pessoaDe(id, viagem.id))) throw danificada;
-    const moeda = r.tipo === 'viagem' ? r.orcamento?.moeda : r.moeda;
-    if (moeda && !temMoeda(moeda)) throw danificada;
+    if (r.moeda && !temMoeda(r.moeda)) throw danificada;
   }
   return juntos;
 }

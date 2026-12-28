@@ -1,7 +1,7 @@
 import * as D from './dinheiro.js';
 import * as C from './calculo.js';
 import { interpretar } from './voz.js';
-import { abrirBanco, gerarCopia, lerCopia } from './dados.js';
+import { abrirBanco, gerarCopia, lerCopia, migrar } from './dados.js';
 
 // ---------- HTML com escape automático ----------
 class Html { constructor(t) { this.t = t; } toString() { return this.t; } }
@@ -37,7 +37,7 @@ const euId = () => {
 };
 
 function pessoasEmUso() {
-  const ids = new Set((viagemAtual().orcamento?.divisao.partes ?? []).map((p) => p.pessoaId));
+  const ids = new Set(daViagem('orcamento').flatMap((o) => o.divisao.partes.map((p) => p.pessoaId)));
   for (const g of daViagem('gasto')) { ids.add(g.pagadorId); g.divisao.partes.forEach((p) => ids.add(p.pessoaId)); }
   for (const p of daViagem('pagamento')) ids.add(p.de).add(p.para);
   return ids;
@@ -202,7 +202,7 @@ function ligarNova() {
     const id = crypto.randomUUID();
     const agora = Date.now();
     const salvos = await gravar(
-      { id, tipo: 'viagem', nome: f.nome.value.trim(), moedaBase: f.moeda.value, moedas: [], modoAcerto: 'unificado', orcamento: null },
+      { id, tipo: 'viagem', nome: f.nome.value.trim(), moedaBase: f.moeda.value, moedas: [], modoAcerto: 'unificado' },
       ...nomes.map((n, i) => ({ tipo: 'pessoa', viagemId: id, nome: n, criadoEm: agora + i })),
     );
     localStorage.setItem(`eu:${id}`, salvos[1].id);
@@ -234,15 +234,22 @@ function quantos(g) {
 }
 
 function telaOrcamento(v) {
-  if (!v.orcamento) {
+  const orcamentos = daViagem('orcamento').sort((a, b) => a.criadoEm - b.criadoEm);
+  if (!orcamentos.length) {
     return h`<div class="vazio"><h2>Sem orçamento definido</h2>
-      <p>Escolha quem participa, o percentual de cada um e o valor de uma única pessoa. O app calcula o das demais. Quem ficar de fora continua normalmente nos gastos e no acerto.</p>
+      <p>Escolha quem participa, o percentual de cada um e o valor de uma única pessoa. O app calcula o das demais. Pode haver vários orçamentos, um para cada subgrupo. Quem ficar de fora continua normalmente nos gastos e no acerto.</p>
       <button class="botao cheio" data-acao="orcamento">Definir orçamento</button></div>`;
   }
-  const { moeda, divisao } = v.orcamento;
-  const linhas = C.saldosOrcamento(v, daViagem('gasto'));
+  const gastos = daViagem('gasto');
+  return h`${orcamentos.map((o) => blocoOrcamento(v, o, gastos))}
+    <section><button class="botao" data-acao="orcamento">Novo orçamento</button></section>`;
+}
+function blocoOrcamento(v, o, gastos) {
+  const { moeda, divisao } = o;
+  const linhas = C.saldosOrcamento(v, o, gastos);
   const soma = (k) => linhas.reduce((a, l) => a + l[k], 0);
-  return h`<section><h2>Restam ${D.formatar(soma('saldo'), moeda)} de ${D.formatar(soma('orcado'), moeda)}</h2>
+  return h`<section><h2>${o.nome}</h2>
+    <p>Restam <strong class="num">${D.formatar(soma('saldo'), moeda)}</strong> de <span class="num">${D.formatar(soma('orcado'), moeda)}</span></p>
     ${linhas.map((l) => {
       const pontos = divisao.partes.find((p) => p.pessoaId === l.pessoaId).pontos;
       return h`<div class="saldo"><h3>${nome(l.pessoaId)}${pontos !== undefined && h` <span class="suave">${D.formatarPercentual(pontos)}</span>`}</h3>
@@ -253,7 +260,7 @@ function telaOrcamento(v) {
       ${(l.porMoeda.size > 1 || (l.porMoeda.size && !l.porMoeda.has(moeda))) && [...l.porMoeda].map(([m, val]) => h`<dt class="suave">em ${m}</dt><dd class="suave">${D.formatar(val, m)}</dd>`)}
       <dt class="suave">Desembolsou (não altera o saldo)</dt><dd class="suave">${D.formatar(l.desembolsado, moeda)}</dd></dl></div>`;
     })}
-    <button class="botao" data-acao="orcamento">Alterar orçamento</button></section>`;
+    <button class="botao" data-acao="orcamento" data-id="${o.id}">Alterar ${o.nome}</button></section>`;
 }
 
 function telaAcerto(v) {
@@ -441,18 +448,18 @@ function folhaVoz() {
   ouvir();
 }
 
-function folhaOrcamento() {
+function folhaOrcamento(o) {
   const v = viagemAtual();
   const lista = pessoas();
-  const o = v.orcamento;
   const inicial = euId() ? [{ pessoaId: euId() }] : [];
-  abrirFolha(h`<form id="f-orc" autocomplete="off"><h2 id="folha-titulo">Orçamento</h2>
+  abrirFolha(h`<form id="f-orc" autocomplete="off"><h2 id="folha-titulo">${o ? 'Alterar orçamento' : 'Novo orçamento'}</h2>
+    <label class="campo"><span>Nome do orçamento</span><input name="nome" required maxlength="60" placeholder="Ex.: Ana e Beto" value="${o?.nome}"></label>
     ${campoDivisao('Quem participa do orçamento', lista, o?.divisao ?? { modo: 'percentual', partes: inicial })}
     <label class="campo"><span>Pessoa cujo valor você vai informar</span><select name="referencia" required></select></label>
     <div class="par"><label class="campo"><span>Valor dessa pessoa</span><input name="valor" required inputmode="decimal" value="${o ? D.paraCampo(o.valorReferencia, o.moeda) : ''}"></label>
     <label class="campo"><span>Moeda</span><select name="moeda">${opcoesMoeda(codigos(v), o?.moeda ?? v.moedaBase)}</select></label></div>
-    <p id="total-orc"></p>
-    ${rodape('Salvar', o && h`<button type="button" class="botao perigo" data-acao="excluirOrcamento">Remover</button>`)}</form>`);
+    <p id="total-orc"></p><p class="aviso" id="repetidos" hidden></p>
+    ${rodape('Salvar', o && h`<button type="button" class="botao perigo" data-acao="excluir" data-id="${o.id}">Excluir</button>`)}</form>`);
   const form = $('#f-orc');
   const f = form.elements;
   let referencia = o?.referenciaId ?? euId();
@@ -470,6 +477,10 @@ function folhaOrcamento() {
     const participantes = lista.filter((p) => $(`#part-${p.id}`).checked);
     if (!participantes.some((p) => p.id === referencia)) referencia = participantes[0]?.id;
     f.referencia.innerHTML = h`${opcoesPessoa(participantes, referencia)}`;
+    const outros = daViagem('orcamento').filter((x) => x.id !== o?.id);
+    const repetidos = participantes.filter((p) => outros.some((x) => x.divisao.partes.some((y) => y.pessoaId === p.id)));
+    $('#repetidos').hidden = !repetidos.length;
+    $('#repetidos').textContent = `Já em outro orçamento: ${repetidos.map((p) => p.nome).join(', ')}. A parte dessa pessoa em cada gasto vai reduzir o saldo dela em todos os orçamentos de que participa.`;
     const { erro, orcamento } = montar();
     const r = erro ? null : C.calcularOrcamento(orcamento);
     mostrarPartes(form, orcamento.divisao, r?.porPessoa, orcamento.moeda);
@@ -479,8 +490,10 @@ function folhaOrcamento() {
   atualizar();
   aoEnviar(form, async () => {
     const { erro, orcamento } = montar();
+    const n = f.nome.value.trim();
+    if (!n) return 'Dê um nome ao orçamento.';
     if (erro) return erro;
-    await alterarViagem({ orcamento });
+    await gravar({ ...(o ?? { tipo: 'orcamento', viagemId }), nome: n, ...orcamento });
     return null;
   });
 }
@@ -583,7 +596,7 @@ function importar() {
 const ACOES = {
   gasto: ({ id }) => folhaGasto(id ? registros.get(id) : null),
   voz: folhaVoz,
-  orcamento: folhaOrcamento,
+  orcamento: ({ id }) => folhaOrcamento(id ? registros.get(id) : null),
   pessoa: ({ id }) => folhaPessoa(id),
   moeda: folhaMoeda,
   viagens: folhaViagens,
@@ -598,12 +611,6 @@ const ACOES = {
     folha.close();
     desenhar();
     recado('Excluído.', 'Desfazer', async () => { await gravar({ ...registros.get(id), excluido: false }); desenhar(); });
-  },
-  async excluirOrcamento() {
-    if (!confirm('Remover o orçamento? Os gastos continuam.')) return;
-    await alterarViagem({ orcamento: null });
-    folha.close();
-    desenhar();
   },
   async excluirViagem() {
     const v = viagemAtual();
@@ -620,7 +627,7 @@ const ACOES = {
   async tirarMoeda({ id }) {
     const v = viagemAtual();
     // Conta também excluídos: "Desfazer" ou uma cópia pode trazê-los de volta.
-    const uso = v.orcamento?.moeda === id || [...registros.values()].some((r) => r.viagemId === viagemId && r.moeda === id);
+    const uso = [...registros.values()].some((r) => r.viagemId === viagemId && r.moeda === id);
     if (uso) { recado(`${id} já foi usada em lançamentos ou no orçamento.`); return; }
     await alterarViagem({ moedas: v.moedas.filter((m) => m.codigo !== id) });
     desenhar();
@@ -656,7 +663,10 @@ app.addEventListener('change', async (e) => {
 async function iniciar() {
   try {
     banco = await abrirBanco();
-    registros = new Map((await banco.carregar()).map((r) => [r.id, r]));
+    const salvos = await banco.carregar();
+    const atuais = migrar(salvos);
+    if (salvos.some((r) => 'orcamento' in r)) await banco.gravar(atuais);
+    registros = new Map(atuais.map((r) => [r.id, r]));
   } catch {
     app.innerHTML = h`<main><h1>Não consegui abrir os dados</h1><p>O navegador bloqueou o armazenamento. Saia do modo anônimo e abra de novo.</p></main>`;
     return;

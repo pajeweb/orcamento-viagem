@@ -7,8 +7,8 @@ const igual = (...ids) => ({ modo: 'igual', partes: ids.map((pessoaId) => ({ pes
 const pct = (o) => ({ modo: 'percentual', partes: Object.entries(o).map(([pessoaId, p]) => ({ pessoaId, pontos: p * 100 })) });
 const viagem = {
   moedaBase: 'BRL', moedas: [{ codigo: 'EUR', taxa: 6 }, { codigo: 'JPY', taxa: 0.04 }],
-  orcamento: { moeda: 'BRL', divisao: pct({ ana: 60, beto: 40 }), referenciaId: 'ana', valorReferencia: 600000 },
 };
+const orcamento = { moeda: 'BRL', divisao: pct({ ana: 60, beto: 40 }), referenciaId: 'ana', valorReferencia: 600000 };
 const gasto = (o) => ({ taxa: null, moeda: 'BRL', ...o });
 const todos = igual('ana', 'beto', 'carla', 'davi', 'eva');
 
@@ -35,7 +35,7 @@ test('repartir preserva a soma', () => {
 });
 
 test('orçamento: o valor de uma pessoa define o das demais', () => {
-  const r = c.calcularOrcamento(viagem.orcamento);
+  const r = c.calcularOrcamento(orcamento);
   assert.equal(r.total, 1000000);
   assert.deepEqual([...r.porPessoa], [['ana', 600000], ['beto', 400000]]);
   const t = c.calcularOrcamento({ divisao: pct({ a: 33.33, b: 33.33, c: 33.34 }), referenciaId: 'b', valorReferencia: 100001 });
@@ -45,7 +45,7 @@ test('orçamento: o valor de uma pessoa define o das demais', () => {
 
 test('jantar de € 200 pago por Carla: orçamento perde a parte de cada um, não o desembolso', () => {
   const g = [gasto({ valor: 20000, moeda: 'EUR', pagadorId: 'carla', divisao: todos })];
-  const [ana, beto, ...resto] = c.saldosOrcamento(viagem, g);
+  const [ana, beto, ...resto] = c.saldosOrcamento(viagem, orcamento, g);
   assert.equal(resto.length, 0);
   assert.deepEqual([ana.gasto, ana.saldo, ana.desembolsado], [24000, 576000, 0]);
   assert.equal(ana.porMoeda.get('EUR'), 4000);
@@ -53,6 +53,14 @@ test('jantar de € 200 pago por Carla: orçamento perde a parte de cada um, nã
   const [bloco] = c.acerto(viagem, g, [], 'porMoeda');
   assert.equal(bloco.transferencias.length, 4);
   assert.ok(bloco.transferencias.every((t) => t.para === 'carla' && t.valor === 4000));
+});
+
+test('subgrupos: os mesmos gastos alimentam orçamentos independentes', () => {
+  const outro = { moeda: 'EUR', divisao: igual('carla', 'davi'), referenciaId: 'davi', valorReferencia: 50000 };
+  const g = [gasto({ valor: 20000, moeda: 'EUR', pagadorId: 'carla', divisao: todos }),
+    gasto({ valor: 6000, pagadorId: 'ana', divisao: igual('ana', 'davi') })];
+  assert.deepEqual(c.saldosOrcamento(viagem, orcamento, g).map((l) => l.saldo), [573000, 376000]);
+  assert.deepEqual(c.saldosOrcamento(viagem, outro, g).map((l) => l.saldo), [46000, 45500]);
 });
 
 test('conversão: casas decimais, taxa do gasto e moeda do orçamento', () => {

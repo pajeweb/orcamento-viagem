@@ -4,7 +4,7 @@ App web instalável (PWA) para controlar o orçamento e os gastos de uma viagem 
 
 ## O que faz
 
-- **Orçamento** só para quem participar dele: define-se o percentual de cada pessoa e o valor de uma; o app calcula o das demais.
+- **Orçamentos** por subgrupo: uma viagem pode ter vários, todos alimentados pelos mesmos gastos. Em cada um, define-se o percentual de cada pessoa e o valor de uma; o app calcula o das demais.
 - **Gastos** com qualquer parte do grupo, em partes iguais ou por percentual, digitados ou falados.
 - **Saldo** atualizado a cada gasto. O que reduz o saldo é a parte que cabe à pessoa, não o que ela desembolsou.
 - **Várias moedas**, com totais por moeda e unificados. Há uma taxa padrão por moeda, que pode ser trocada em um gasto específico.

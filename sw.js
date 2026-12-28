@@ -1,6 +1,6 @@
 // Guarda o app no aparelho para abrir sem internet.
 // VERSAO é calculada a partir do conteúdo dos arquivos: rode `npm run versao` depois de qualquer mudança.
-const VERSAO = '5c6e38606c00';
+const VERSAO = '6764b4aab7cb';
 const CACHE = `orcamento-viagem-${VERSAO}`;
 const ARQUIVOS = ['./', 'css/app.css', 'js/app.js', 'js/calculo.js', 'js/dados.js', 'js/dinheiro.js', 'js/voz.js',
   'manifest.webmanifest', 'icons/icone.svg', 'icons/icone-192.png', 'icons/icone-512.png'];
