@@ -75,3 +75,28 @@ for (const [frase, descricao, partes] of [
       [descricao, 10000, 'BRL', 'Alexandre', partes, []]);
   });
 }
+
+test('reais nas várias formas em que a fala chega escrita', () => {
+  const ler = (f, moedas = ['EUR', 'BRL']) => interpretar(`${f} pago por Alexandre entre todos`, { pessoas: grupo, moedas, moedaPadrao: moedas[0], euId: 'Alexandre' });
+  for (const f of ['R$ 32,50', 'R$32,50', 'R$\u00a032,50', 'r$ 32,50', 'R $ 32,50', '$ 32,50', 'R＄ 32,50', 'BRL 32,50', 'R$ 32.50', 'R$ 32,50 reais',
+    '32,50 reais', '32,50 R$', '32,50 em reais', 'em reais 32,50', 'reais 32,50', 'valor em real, 32,50', '32,50, moeda real', '32:50 reais',
+    '32 reais e 50 centavos', '32 reais e 50', '32 e 50 reais', '32 vírgula 50 reais', 'R$ 32 e 50 centavos', 'trinta e dois reais e cinquenta centavos',
+    'trinta e dois e cinquenta reais', 'trinta e dois vírgula cinquenta reais']) {
+    const r = ler(`restaurante X, ${f}`);
+    assert.deepEqual([r.descricao, r.valor, r.moeda, r.avisos], ['Restaurante X', 3250, 'BRL', []], f);
+  }
+  for (const f of ['R$ 32,5', 'R$32,5', '$ 32,5', '32,5 reais', '32,5', '32 vírgula 5 reais', 'trinta e dois vírgula cinco reais', 'R$ 32.5']) {
+    const r = ler(`restaurante X, ${f}`, ['BRL', 'EUR']);
+    assert.deepEqual([r.descricao, r.valor, r.moeda], ['Restaurante X', 3250, 'BRL'], f);
+  }
+  for (const [f, descricao, valor, moeda] of [
+    ['restaurante 10 R$ 32,50', 'Restaurante 10', 3250, 'BRL'], ['Hotel Real 32 euros', 'Hotel Real', 3200, 'EUR'], ['bala R$ 50 centavos', 'Bala', 50, 'BRL'],
+    ['bala 50 centavos de real', 'Bala', 50, 'BRL'], ['hotel R$ 1.232,50', 'Hotel', 123250, 'BRL'], ['hotel duzentos e cinquenta reais', 'Hotel', 25000, 'BRL'],
+    ['hotel dois mil trezentos e quarenta e cinco reais', 'Hotel', 234500, 'BRL'], ['bar 32 real', 'Bar', 3200, 'BRL'],
+  ]) {
+    const r = ler(f);
+    assert.deepEqual([r.descricao, r.valor, r.moeda], [descricao, valor, moeda], f);
+  }
+  assert.match(ler('bar R$ 10', ['EUR']).avisos.join(), /BRL.*não está cadastrada/);
+  assert.equal(ler('bar $ 10', ['USD', 'ARS', 'BRL']).moeda, null);
+});

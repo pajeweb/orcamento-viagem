@@ -18,6 +18,9 @@ test('leitura de valores', () => {
   assert.equal(lerValor('12.5', 'EUR'), 1250);
   assert.equal(lerValor('1.200', 'JPY'), 1200);
   for (const t of ['', '0', '-5', 'abc', '1,234', '1,2,3', '12.34,5']) assert.equal(lerValor(t, 'BRL'), null, t);
+  for (const t of ['32,5', '32,50', 'R$ 32,5', 'R$32,50', 'r$ 32.5', '32,5 ']) assert.equal(lerValor(t, 'BRL'), 3250, t);
+  assert.equal(lerValor('R$ 32,5', 'EUR'), null);
+  assert.equal(lerValor('€ 1.200', 'EUR'), 120000);
   assert.equal(lerTaxa('5.432'), 5.432);
   assert.equal(lerTaxa('0'), null);
   assert.equal(lerPercentual('33,33'), 3333);

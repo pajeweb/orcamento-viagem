@@ -29,9 +29,15 @@ function normalizar(texto, pontoEhMilhar) {
   return /^\d+(\.\d*)?$/.test(t) ? t : null;
 }
 
+const SIMBOLOS = { R$: 'BRL', US$: 'USD', '€': 'EUR', '£': 'GBP' };
+/** Moeda do símbolo escrito junto do valor ("R$ 32,50" → "BRL"), ou null. */
+export const moedaDoSimbolo = (texto) => SIMBOLOS[/^\s*(R\$|US\$|€|£)/i.exec(texto)?.[1].toUpperCase()] ?? null;
+
 /** Texto digitado → inteiro na menor unidade, ou null se inválido. */
 export function lerValor(texto, moeda) {
-  const t = normalizar(texto, true);
+  const simbolo = moedaDoSimbolo(texto);
+  if (simbolo && simbolo !== moeda) return null; // "R$ 10" num gasto em euro: não adivinhar
+  const t = normalizar(simbolo ? texto.replace(/^\s*(R\$|US\$|€|£)/i, '') : texto, true);
   if (t === null) return null;
   const [inteiro, fracao = ''] = t.split('.');
   const n = casas(moeda);

@@ -416,13 +416,14 @@ function desenhar() {
 }
 
 // ---------- Folhas ----------
+/** Moeda sugerida: a do último gasto lançado. */
+const moedaRecente = (v) => daViagem('gasto').sort((a, b) => b.criadoEm - a.criadoEm)[0]?.moeda ?? v.moedaBase;
 function folhaGasto(gasto, rascunho = null) {
   const v = viagemAtual();
   const lista = pessoas();
-  const ultimo = daViagem('gasto').sort((a, b) => b.criadoEm - a.criadoEm)[0];
   const consulta = gasto && !possoAlterar(gasto);
   const g = gasto ?? rascunho ?? {
-    descricao: '', valor: null, moeda: ultimo?.moeda ?? v.moedaBase, taxa: null, data: diaRelativo(0), pagadorId: euId(),
+    descricao: '', valor: null, moeda: moedaRecente(v), taxa: null, data: diaRelativo(0), pagadorId: euId(),
     divisao: { modo: 'igual', partes: lista.map((p) => ({ pessoaId: p.id })) },
   };
   abrirFolha(h`<form id="f-gasto" autocomplete="off"><h2 id="folha-titulo">${consulta ? 'Gasto' : gasto ? 'Alterar gasto' : rascunho ? 'Confira antes de salvar' : 'Novo gasto'}</h2>
@@ -449,6 +450,8 @@ function folhaGasto(gasto, rascunho = null) {
   else if (!consulta) deduzir();
   if (consulta && !escolhida) f.categoria.options[0].textContent = 'Sem categoria';
   const atualizar = (e) => {
+    const simbolo = e?.target === f.valor && D.moedaDoSimbolo(f.valor.value);
+    if (simbolo && codigos(v).includes(simbolo)) f.moeda.value = simbolo;
     if (e?.target === f.categoria) escolhida = Boolean(f.categoria.value);
     if (e?.target === f.descricao) deduzir();
     const moeda = f.moeda.value;
@@ -529,7 +532,7 @@ function folhaVoz() {
   const continuar = () => {
     const frase = campo.value.trim();
     if (!frase) { erro.textContent = 'Fale ou escreva o gasto.'; return; }
-    const r = interpretar(frase, { pessoas: pessoas(), moedas: codigos(v), moedaPadrao: v.moedaBase, euId: euId() });
+    const r = interpretar(frase, { pessoas: pessoas(), moedas: codigos(v), moedaPadrao: moedaRecente(v), euId: euId() });
     folhaGasto(null, { ...r, frase, taxa: null, data: diaRelativo(r.diasAtras) });
   };
   form.addEventListener('submit', (e) => { e.preventDefault(); continuar(); });

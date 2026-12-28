@@ -1,5 +1,5 @@
 // Interpreta uma frase em português e devolve um rascunho de gasto. Nunca grava: a tela pede confirmação.
-import { lerValor, lerPercentual } from './dinheiro.js';
+import { lerValor, lerPercentual, nomeMoeda } from './dinheiro.js';
 
 /** Minúsculas sem acento, com o MESMO comprimento do original, para que as posições coincidam. */
 export const semAcento = (t) => [...t.normalize('NFC')]
@@ -42,8 +42,15 @@ function identificarMoeda(texto, codigos) {
   const tipo = PALAVRAS_MOEDA.find(([p]) => new RegExp(`^(?:${p})$`).test(texto))[1];
   const opcoes = (GENERICAS[tipo] ?? [tipo]).filter((c) => codigos.includes(c));
   if (tipo === 'dolar' && opcoes.includes('USD')) return { codigo: 'USD' };
-  return opcoes.length === 1 ? { codigo: opcoes[0] } : { codigo: null };
+  // O Chrome às vezes escreve só "$" para reais.
+  if (tipo === 'cifrao' && !opcoes.length && codigos.includes('BRL')) return { codigo: 'BRL' };
+  return { codigo: opcoes.length === 1 ? opcoes[0] : null, ausente: GENERICAS[tipo] || opcoes.length ? null : tipo };
 }
+
+/** Une os centavos ao valor nas várias formas em que a fala chega escrita: "32 vírgula 50", "32 e 50 reais", "32:50 reais". */
+const juntarCentavos = (t, reMoeda) => t
+  .replace(/(\d)\s*v[ií]rgula\s*(\d{1,2})(?!\d)/gi, '$1,$2')
+  .replace(new RegExp(`(?<![\\d.,])(\\d+)(?:\\s+e\\s+|:)(\\d{2})(?=\\s*(?:(?:de|em)\\s+)?(?:${reMoeda}))`, 'gi'), '$1,$2');
 
 /** "quarenta e cinco euros" → "45 euros"; "2 mil reais" → "2000 reais". */
 function numerosPorExtenso(original, reMoeda) {
@@ -57,15 +64,23 @@ function numerosPorExtenso(original, reMoeda) {
     const termos = m[0].split(/\s+/).filter((t) => t !== 'e');
     if (termos.every((t) => /^\d+$/.test(t)) || /[.,]$/.test(n.slice(0, m.index)) && /\d[.,]$/.test(n.slice(0, m.index))) continue;
     const resto = n.slice(m.index + m[0].length);
-    const temUnidade = new RegExp(`^\\s*(?:de\\s+)?(?:${reMoeda}|por cento|%|centavos?|cents?)`).test(resto);
+    const temUnidade = new RegExp(`^\\s*(?:de\\s+)?(?:${reMoeda}|por cento|%|centavos?|cents?|virgula)`).test(resto)
+      || /\d\s*virgula\s*$/.test(n.slice(0, m.index)) || /virgula\s*$/.test(n.slice(0, m.index));
     const soUm = termos.length === 1 && /^uma?$/.test(termos[0]);
     if (!temUnidade && !termos.includes('mil') && (temDigito || soUm)) continue;
     let total = 0;
     let atual = 0;
+    let ordem = Infinity; // depois de dezena só cabe unidade: "trinta e dois e cinquenta" são dois números, 32 e 50
+    const numeros = [];
     for (const t of termos) {
-      if (t === 'mil') { total += (atual || 1) * 1000; atual = 0; } else atual += NUMEROS[t] ?? Number(t);
+      if (t === 'mil') { total += (atual || 1) * 1000; atual = 0; ordem = 1000; continue; }
+      const v = NUMEROS[t] ?? Number(t);
+      if (v >= ordem) { numeros.push(total + atual); total = 0; atual = 0; }
+      atual += v;
+      ordem = v % 100 === 0 ? 100 : v % 10 === 0 && v > 10 ? 10 : 1;
     }
-    saida += original.slice(pos, m.index) + (total + atual);
+    numeros.push(total + atual);
+    saida += original.slice(pos, m.index) + numeros.join(' e ');
     pos = m.index + m[0].length;
   }
   return saida + original.slice(pos);
@@ -103,7 +118,8 @@ function apelidos(pessoas) {
 export function interpretar(frase, { pessoas, moedas, moedaPadrao, euId }) {
   const avisos = [];
   const reMoeda = regexMoeda(moedas);
-  const original = numerosPorExtenso(frase.normalize('NFC'), reMoeda)
+  const limpa = frase.normalize('NFC').replace(/\u00a0/g, ' ').replace(/＄/g, '$').replace(/(?<![\p{L}\d])R\s+\$/giu, 'R$');
+  const original = juntarCentavos(numerosPorExtenso(limpa, reMoeda), reMoeda)
     .replace(/(?<![\p{L}\d])(?:a\s+)?metade(?![\p{L}\d])/giu, '50%');
   let n = semAcento(original);
   const usado = new Array(original.length).fill(false);
@@ -255,16 +271,23 @@ export function interpretar(frase, { pessoas, moedas, moedaPadrao, euId }) {
   let valor = null;
   let moeda = moedaPadrao;
   let textoValor = null;
-  const antes = new RegExp(`(?<![a-z])(${reMoeda})\\s*(${NUM})`).exec(n);
-  const depois = new RegExp(`${INICIO}(${NUM})\\s*(?:de\\s+)?(${reMoeda})(?:\\s+e\\s+(\\d{1,2})(?:\\s+(?:centavos?|cents?)${FIM}|(?=\\s*(?:[,.;\\u0001]|$))))?`).exec(n);
+  // "Hotel Real 32 euros": "real" antes do número pode ser nome; só vale com "em" ou "moeda".
+  const antes = new RegExp(`(?<![a-z])(?:(?:em|moeda)\\s+(real)\\s+|(?!real${FIM})(${reMoeda})\\s*)(${NUM})`
+    + `(?:\\s+e\\s+(\\d{1,2})\\s+(?:centavos?|cents?)${FIM}|\\s+(centavos?|cents?)${FIM})?(?:\\s*(?:reais|real|euros?|dolar(?:es)?)${FIM})?`).exec(n);
+  const depois = new RegExp(`${INICIO}(${NUM})\\s*(?:(?:de|em)\\s+)?(${reMoeda})(?!\\s*(?<=[$€£]\\s*)\\d)(?:\\s+e\\s+(\\d{1,2})(?:\\s+(?:centavos?|cents?)${FIM}|(?=\\s*(?:[,.;\\u0001]|$))))?`).exec(n);
   const centavos = achar(`(\\d{1,2})\\s+(?:centavos?|cents?)${FIM}`);
   const comMoeda = (m, textoMoeda, numero) => {
-    moeda = identificarMoeda(textoMoeda, moedas).codigo;
-    if (!moeda) avisos.push(`A moeda “${original.slice(m.index, m.index + m[0].length)}” não está clara ou não está cadastrada na viagem.`);
+    const { codigo, ausente } = identificarMoeda(textoMoeda, moedas);
+    moeda = codigo;
+    if (ausente) avisos.push(`A moeda ${nomeMoeda(ausente)} (${ausente}) não está cadastrada nesta viagem. O gestor pode incluí-la na aba Viagem.`);
+    else if (!moeda) avisos.push(`A moeda “${original.slice(m.index, m.index + m[0].length)}” não está clara ou não está cadastrada na viagem.`);
     textoValor = numero;
     consumir(m.index, m.index + m[0].length);
   };
-  if (antes && !(depois && depois.index < antes.index)) comMoeda(antes, antes[1], antes[2]);
+  if (antes && !(depois && depois.index < antes.index)) {
+    const cent = antes[5] ? antes[3] : antes[4];
+    comMoeda(antes, antes[1] ?? antes[2], cent ? `${antes[5] ? 0 : antes[3].replace(/\./g, '')},${cent.padStart(2, '0')}` : antes[3]);
+  }
   else if (depois) {
     const temCentavos = depois[3] && !/,\d{1,2}$/.test(depois[1]);
     comMoeda(depois, depois[2], temCentavos ? `${depois[1].replace(/\./g, '')},${depois[3].padStart(2, '0')}` : depois[1]);
@@ -273,7 +296,12 @@ export function interpretar(frase, { pessoas, moedas, moedaPadrao, euId }) {
     if (m) {
       textoValor = centavos ? `0,${m[1].padStart(2, '0')}` : m[1];
       consumir(m.index, m.index + m[0].length);
-      avisos.push(`Você não disse a moeda; considerei ${moedaPadrao}.`);
+      // Moeda dita longe do número: "valor em real, 32,50".
+      const solta = new RegExp(`${INICIO}(?:valor\\s+)?(?:(?:em|moeda|(?<=\\u0001\\s*)de)\\s+)+(${reMoeda})|${INICIO}(reais|euros|dolares|pesos|libras)${FIM}`).exec(n);
+      if (solta) {
+        const numero = textoValor;
+        comMoeda(solta, solta[1] ?? solta[2], numero);
+      } else avisos.push(`Você não disse a moeda; considerei ${moedaPadrao}.`);
     }
   }
   if (textoValor !== null) valor = lerValor(textoValor, moeda ?? moedaPadrao);
