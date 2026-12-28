@@ -116,6 +116,28 @@ export function gastosPorCategoria(viagem, orc, gastos, conhecidas) {
   return porCategoria;
 }
 
+/** Em que ponto da viagem está `hoje` (AAAA-MM-DD)? null se o período não foi definido. `restantes` conta o próprio dia. */
+export function periodo(viagem, hoje) {
+  const { inicio, dias } = viagem;
+  if (!inicio || !dias) return null;
+  const dia = Math.round((Date.parse(hoje) - Date.parse(inicio)) / 86400000) + 1;
+  if (dia < 1) return { fase: 'antes', dias, dia: 0, restantes: dias };
+  if (dia > dias) return { fase: 'depois', dias, dia: dias, restantes: 0 };
+  return { fase: 'durante', dias, dia, restantes: dias - dia + 1 };
+}
+
+/**
+ * Limite diário: o que sobra do valor reservado, dividido pelos dias que restam. O gasto de hoje não muda o limite de hoje,
+ * só o dos dias seguintes (`proximos`, null no último dia). Gastos de antes da viagem ou com data futura já contam.
+ */
+export function limiteDiario(p, reservado, gasto, gastoHoje) {
+  if (!p || p.fase === 'depois') return null;
+  const porDia = (valor, dias) => Math.floor(Math.max(valor, 0) / dias);
+  if (p.fase === 'antes') return { limite: porDia(reservado - gasto, p.dias), resta: null, proximos: null };
+  const limite = porDia(reservado - gasto + gastoHoje, p.restantes);
+  return { limite, resta: limite - gastoHoje, proximos: p.restantes > 1 ? porDia(reservado - gasto, p.restantes - 1) : null };
+}
+
 /** Poucas transferências: o maior devedor paga ao maior credor até zerar (no máximo n − 1). */
 export function transferencias(saldos) {
   const lista = [...saldos].map(([id, valor]) => ({ id, valor }));

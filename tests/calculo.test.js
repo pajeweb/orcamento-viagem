@@ -118,3 +118,24 @@ test('cotação invertida: viagem em euro, com 1 EUR = 6,15 BRL', () => {
   assert.equal(cotacaoParaCampo(1 / 3e7, false), '0,00000003333333333');
   assert.equal(daCotacao(null, true), null);
 });
+
+test('limite diário se recalcula com os dias e os gastos', () => {
+  const v = { inicio: '2027-02-27', dias: 10 };
+  assert.equal(c.periodo({}, '2027-03-01'), null);
+  assert.deepEqual(c.periodo(v, '2027-02-26'), { fase: 'antes', dias: 10, dia: 0, restantes: 10 });
+  assert.deepEqual(c.periodo(v, '2027-02-27'), { fase: 'durante', dias: 10, dia: 1, restantes: 10 });
+  assert.deepEqual(c.periodo(v, '2027-03-01'), { fase: 'durante', dias: 10, dia: 3, restantes: 8 });
+  assert.deepEqual(c.periodo(v, '2027-03-08'), { fase: 'durante', dias: 10, dia: 10, restantes: 1 });
+  assert.equal(c.periodo(v, '2027-03-09').fase, 'depois');
+  const em = (d, gasto, hoje) => c.limiteDiario(c.periodo(v, d), 100000, gasto, hoje);
+  // antes: passagem já comprada reduz o limite de todos os dias
+  assert.deepEqual(em('2027-02-20', 20000, 20000), { limite: 8000, resta: null, proximos: null });
+  assert.deepEqual(em('2027-02-27', 0, 0), { limite: 10000, resta: 10000, proximos: 11111 });
+  // gastar hoje não muda o limite de hoje, só os seguintes
+  assert.deepEqual(em('2027-02-27', 19000, 19000), { limite: 10000, resta: -9000, proximos: 9000 });
+  assert.deepEqual(em('2027-02-28', 19000, 0), { limite: 9000, resta: 9000, proximos: 10125 });
+  // último dia, e orçamento estourado
+  assert.deepEqual(em('2027-03-08', 95000, 2000), { limite: 7000, resta: 5000, proximos: null });
+  assert.deepEqual(em('2027-03-01', 120000, 500), { limite: 0, resta: -500, proximos: 0 });
+  assert.equal(em('2027-03-09', 0, 0), null);
+});

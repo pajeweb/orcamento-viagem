@@ -41,7 +41,9 @@ section { display: grid; gap: 12px; }
 .item > :last-child { text-align: right; }
 .dia { margin-top: 8px; font-size: 14px; font-weight: 600; color: var(--suave); }
 .saldo { display: grid; gap: 8px; padding-block: 16px; border-top: 3px solid var(--placa); }
-.saldo .valor { font-size: 32px; font-weight: 700; line-height: 1.1; }
+.diario { display: grid; gap: 6px; margin-block: 12px; padding: 14px; background: var(--campo); }
+.por-dia { margin-top: 4px; font-size: 15px; }
+.saldo .valor, .diario .valor { font-size: 32px; font-weight: 700; line-height: 1.1; }
 progress { appearance: none; width: 100%; height: 14px; border: 0; background: var(--campo); }
 progress::-webkit-progress-bar { background: var(--campo); }
 progress::-webkit-progress-value { background: var(--acao); }

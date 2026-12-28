@@ -8,6 +8,7 @@ App web instalável (PWA) para controlar o orçamento e os gastos de uma viagem 
 - **Gastos** com qualquer parte do grupo, em partes iguais ou por percentual, digitados ou falados.
 - **Saldo** atualizado a cada gasto. O que reduz o saldo é a parte que cabe à pessoa, não o que ela desembolsou.
 - **Categorias** deduzidas pelo nome do lugar (“Bar do Peixe” → Bar) ou por escolha anterior; se não der, o app pergunta antes de salvar. O total de cada orçamento pode ser dividido entre elas.
+- **Limite por dia**: com o primeiro dia e o número de dias da viagem, o app divide o que resta do orçamento, de cada pessoa e de cada categoria pelos dias que faltam, e recalcula a cada gasto.
 - **Várias moedas**, com totais por moeda e unificados. Há uma taxa padrão por moeda, que pode ser trocada em um gasto específico. A cotação pode ser digitada nos dois sentidos (1 BRL em EUR ou 1 EUR em BRL).
 - **Acerto** com poucas transferências, unificado ou por moeda, e registro do que já foi pago.
 

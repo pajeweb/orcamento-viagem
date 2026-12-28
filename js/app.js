@@ -105,6 +105,8 @@ function escolherViagem(id) {
 // ---------- Datas (sempre no fuso do aparelho) ----------
 const isoLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const diaRelativo = (atras) => { const d = new Date(); d.setDate(d.getDate() - atras); return isoLocal(d); };
+const dataCurta = (iso) => new Date(`${iso}T12:00`).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+const ultimoDia = (inicio, dias) => { const d = new Date(`${inicio}T12:00`); d.setDate(d.getDate() + dias - 1); return isoLocal(d); };
 function dataPorExtenso(iso) {
   if (iso === diaRelativo(0)) return 'Hoje';
   if (iso === diaRelativo(1)) return 'Ontem';
@@ -305,30 +307,55 @@ function telaOrcamento(v) {
     ${orcamentos.map((o) => blocoOrcamento(v, o, gastos))}
     ${!souGestor() ? '' : livres ? h`<section><button class="botao" data-acao="orcamento">Novo orçamento</button></section>` : h`<p class="suave">Todas as pessoas já têm orçamento.</p>`}`;
 }
+const deHoje = (gastos) => gastos.filter((g) => g.data === diaRelativo(0));
+/** Texto do limite diário de uma pessoa, categoria ou orçamento. */
+function textoDiario(d, moeda) {
+  if (!d) return '';
+  if (d.resta === null) return h`<span class="num">${D.formatar(d.limite, moeda)}</span> por dia`;
+  return d.resta < 0 ? h`Hoje <strong class="num negativo">passou ${D.formatar(-d.resta, moeda)}</strong> do limite de ${D.formatar(d.limite, moeda)}`
+    : h`Hoje ainda pode <strong class="num">${D.formatar(d.resta, moeda)}</strong> de ${D.formatar(d.limite, moeda)}`;
+}
+function blocoDiario(p, moeda, orcado, gasto, gastoHoje) {
+  if (!p) return souGestor() && h`<p class="suave">Para ver o limite de gasto por dia, informe os dias da viagem.</p><button class="botao" data-acao="dias">Informar os dias da viagem</button>`;
+  const planejado = h`Planejado: ${D.formatar(Math.floor(orcado / p.dias), moeda)} por dia, em ${p.dias} ${p.dias > 1 ? 'dias' : 'dia'}.`;
+  if (p.fase === 'depois') return h`<p class="suave">A viagem terminou. ${planejado}</p>`;
+  const d = C.limiteDiario(p, orcado, gasto, gastoHoje);
+  return h`<div class="diario"><h3>${p.fase === 'antes' ? 'Limite por dia' : `Limite de hoje, dia ${p.dia} de ${p.dias}`}</h3>
+    <div class="valor num">${D.formatar(d.limite, moeda)}</div>
+    ${p.fase === 'durante' && h`<p>${d.resta < 0 ? h`Hoje já foram ${D.formatar(gastoHoje, moeda)}: <strong class="negativo">passou ${D.formatar(-d.resta, moeda)}</strong>.`
+      : h`Hoje já foram ${D.formatar(gastoHoje, moeda)}. Ainda pode gastar <strong>${D.formatar(d.resta, moeda)}</strong>.`}</p>`}
+    ${d.proximos !== null && gastoHoje > 0 && h`<p>A partir de amanhã: <strong>${D.formatar(d.proximos, moeda)}</strong> por dia.</p>`}
+    <p class="suave">${planejado}</p></div>`;
+}
 function blocoOrcamento(v, o, gastos) {
   const { moeda, divisao } = o;
   const linhas = C.saldosOrcamento(v, o, gastos);
   const soma = (k) => linhas.reduce((a, l) => a + l[k], 0);
+  const p = C.periodo(v, diaRelativo(0));
+  const hoje = new Map(C.saldosOrcamento(v, o, deHoje(gastos)).map((l) => [l.pessoaId, l.gasto]));
   return h`<section><h2>${o.nome}</h2>
     <p>Restam <strong class="num">${D.formatar(soma('saldo'), moeda)}</strong> de <span class="num">${D.formatar(soma('orcado'), moeda)}</span></p>
+    ${blocoDiario(p, moeda, soma('orcado'), soma('gasto'), [...hoje.values()].reduce((a, b) => a + b, 0))}
     ${linhas.map((l) => {
       const pontos = divisao.partes.find((p) => p.pessoaId === l.pessoaId).pontos;
       return h`<div class="saldo"><h3>${nome(l.pessoaId)}${pontos !== undefined && h` <span class="suave">${D.formatarPercentual(pontos)}</span>`}</h3>
       <div class="valor num ${l.saldo < 0 && 'negativo'}">${D.formatar(l.saldo, moeda)}</div>
       <progress class="${l.saldo < 0 && 'estourou'}" max="${Math.max(l.orcado, 1)}" value="${Math.min(l.gasto, Math.max(l.orcado, 1))}" aria-label="Parte usada do orçamento"></progress>
+      ${p && p.fase !== 'depois' && h`<p>${textoDiario(C.limiteDiario(p, l.orcado, l.gasto, hoje.get(l.pessoaId)), moeda)}</p>`}
       <dl><dt>Orçamento</dt><dd>${D.formatar(l.orcado, moeda)}</dd>
       <dt>Parte nos gastos</dt><dd>${D.formatar(l.gasto, moeda)}</dd>
       ${(l.porMoeda.size > 1 || (l.porMoeda.size > 0 && !l.porMoeda.has(moeda))) && [...l.porMoeda].map(([m, val]) => h`<dt class="suave">em ${m}</dt><dd class="suave">${D.formatar(val, m)}</dd>`)}
       <dt class="suave">Desembolsou (não altera o saldo)</dt><dd class="suave">${D.formatar(l.desembolsado, moeda)}</dd></dl></div>`;
     })}
-    ${blocoCategorias(v, o, gastos, soma('orcado'))}
+    ${blocoCategorias(v, o, gastos, soma('orcado'), p)}
     ${souGestor() && h`<button class="botao" data-acao="orcamento" data-id="${o.id}">Alterar ${o.nome}</button>`}</section>`;
 }
 
-function blocoCategorias(v, o, gastos, total) {
+function blocoCategorias(v, o, gastos, total, p) {
   const lista = categoriasDe(v);
   const limites = new Map((o.categorias ?? []).map((c) => [c.categoriaId, c.valor]));
   const gasto = C.gastosPorCategoria(v, o, gastos, new Set(lista.map((c) => c.id)));
+  const hoje = C.gastosPorCategoria(v, o, deHoje(gastos), new Set(lista.map((c) => c.id)));
   const linhas = [...lista, { id: null, nome: 'Sem categoria' }].filter((c) => limites.has(c.id) || gasto.has(c.id));
   if (!linhas.length) return '';
   const livre = total - [...limites.values()].reduce((a, b) => a + b, 0);
@@ -340,7 +367,8 @@ function blocoCategorias(v, o, gastos, total) {
       : saldo < 0 ? `passou ${D.formatar(-saldo, o.moeda)}` : `restam ${D.formatar(saldo, o.moeda)}`}</strong></dd></dl>
       ${limite === undefined ? limites.size > 0 && h`<span class="suave">gastos, sem valor reservado</span>`
         : h`<progress class="${saldo < 0 && 'estourou'}" max="${limite}" value="${Math.min(usado, limite)}" aria-label="Parte usada em ${c.nome}"></progress>
-        <span class="suave">${D.formatar(usado, o.moeda)} de ${D.formatar(limite, o.moeda)}</span>`}</div>`;
+        <span class="suave">${D.formatar(usado, o.moeda)} de ${D.formatar(limite, o.moeda)}</span>
+        ${p && p.fase !== 'depois' && h`<div class="por-dia">${textoDiario(C.limiteDiario(p, limite, usado, hoje.get(c.id) ?? 0), o.moeda)}</div>`}`}</div>`;
   })}${limites.size > 0 && livre > 0 && h`<p class="suave">Ainda não distribuído entre as categorias: ${D.formatar(livre, o.moeda)}.</p>`}</div>`;
 }
 
@@ -371,7 +399,10 @@ function telaViagem(v) {
   const lista = pessoas();
   const gere = souGestor();
   const emails = Object.fromEntries(Object.entries(v.vinculos ?? {}).map(([e, id]) => [id, e]));
-  return h`${blocoOnline(v)}<section><h2>Moedas e taxas</h2>
+  return h`${blocoOnline(v)}<section><h2>Dias da viagem</h2>
+      <p>${v.inicio ? h`${v.dias} ${v.dias > 1 ? 'dias' : 'dia'}, de ${dataCurta(v.inicio)} a ${dataCurta(ultimoDia(v.inicio, v.dias))}.` : 'Não informados. Com eles, o orçamento mostra quanto dá para gastar por dia.'}</p>
+      ${gere && h`<button class="botao" data-acao="dias">${v.inicio ? 'Alterar os dias' : 'Informar os dias'}</button>`}</section>
+    <section><h2>Moedas e taxas</h2>
       <p class="suave">Principal: ${v.moedaBase}. Mudar uma taxa recalcula todos os gastos nessa moeda, menos os que têm taxa própria.</p>
       ${v.moedas.map((m) => h`<div class="moeda"><div><label for="taxa-${m.codigo}">${rotuloCotacao(v, m)}<br><span class="suave">${D.nomeMoeda(m.codigo)}</span></label>
         ${gere && h`<button class="ligacao" data-acao="inverter" data-id="${m.codigo}">Usar ${rotuloCotacao(v, { ...m, invertida: !m.invertida })}</button>`}</div>
@@ -679,7 +710,7 @@ function folhaOrcamento(o) {
       const zero = /^0*([.,]0*)?%?$/.test(t.replace(/\s/g, ''));
       if (valor) itens.push({ categoriaId: l.dataset.categoria, valor });
       else if (!zero) erro ??= `Valor inválido em ${nomeCategoria(l.dataset.categoria)}.`;
-      $('output', l).textContent = !valor ? '' : t.endsWith('%') ? D.formatar(valor, moeda) : D.formatarPercentual(Math.round((valor * 10000) / total));
+      $('output', l).innerHTML = h`${valor && (t.endsWith('%') ? D.formatar(valor, moeda) : D.formatarPercentual(Math.round((valor * 10000) / total)))}${valor && v.dias && h`<br><span class="suave">${D.formatar(Math.floor(valor / v.dias), moeda)}/dia</span>`}`;
     }
     const resto = total - itens.reduce((a, c) => a + c.valor, 0);
     if (resto < 0) erro ??= `As categorias passam do total em ${D.formatar(-resto, moeda)}.`;
@@ -694,7 +725,7 @@ function folhaOrcamento(o) {
     const { erro, orcamento } = montar();
     const r = erro ? null : C.calcularOrcamento(orcamento);
     mostrarPartes(form, orcamento.divisao, r?.porPessoa, orcamento.moeda);
-    $('#total-orc').innerHTML = r ? h`Total: <strong>${D.formatar(r.total, orcamento.moeda)}</strong>` : '';
+    $('#total-orc').innerHTML = r ? h`Total: <strong>${D.formatar(r.total, orcamento.moeda)}</strong>${v.dias && h`, ou ${D.formatar(Math.floor(r.total / v.dias), orcamento.moeda)} por dia em ${v.dias} ${v.dias > 1 ? 'dias' : 'dia'}`}` : '';
     const c = r && lerCategorias(r.total, orcamento.moeda);
     $('#resto-orc').textContent = !c ? 'Preencha antes o valor do orçamento.' : c.erro ?? `Falta distribuir: ${D.formatar(c.resto, orcamento.moeda)}.`;
     $('#resto-orc').classList.toggle('negativo', Boolean(c?.erro));
@@ -817,6 +848,31 @@ function folhaViagens() {
     <div class="rodape"><button class="botao" data-fechar>Fechar</button><button class="botao cheio" data-acao="novaViagem">Nova viagem</button></div>`);
 }
 
+function folhaDias() {
+  const v = viagemAtual();
+  abrirFolha(h`<form id="f-dias" autocomplete="off"><h2 id="folha-titulo">Dias da viagem</h2>
+    <div class="par"><label class="campo"><span>Primeiro dia</span><input type="date" name="inicio" required value="${v.inicio ?? diaRelativo(0)}"></label>
+    <label class="campo"><span>Número de dias</span><input name="dias" required inputmode="numeric" maxlength="3" value="${v.dias ?? ''}"></label></div>
+    <p id="fim-viagem"></p>
+    <p class="suave">O limite de cada dia é o que resta do orçamento dividido pelos dias que faltam. Gastar menos hoje aumenta o limite dos próximos dias; gastar mais, diminui.</p>
+    ${rodape('Salvar', v.inicio && h`<button type="button" class="botao perigo" data-acao="tirarDias">Remover</button>`)}</form>`);
+  const form = $('#f-dias');
+  const f = form.elements;
+  const ler = () => {
+    const dias = /^\d{1,3}$/.test(f.dias.value.trim()) ? Number(f.dias.value) : 0;
+    return f.inicio.value && dias >= 1 && dias <= 365 ? { inicio: f.inicio.value, dias } : null;
+  };
+  const atualizar = () => { const p = ler(); $('#fim-viagem').textContent = p ? `Último dia: ${dataCurta(ultimoDia(p.inicio, p.dias))}.` : ''; };
+  form.addEventListener('input', atualizar);
+  atualizar();
+  aoEnviar(form, async () => {
+    const p = ler();
+    if (!p) return 'Informe o primeiro dia e um número de dias de 1 a 365.';
+    await alterarViagem(p);
+    return null;
+  });
+}
+
 function folhaRenomear() {
   abrirFolha(h`<form id="f-nome"><h2 id="folha-titulo">Renomear viagem</h2><label class="campo"><span>Nome</span>
     <input name="nome" required maxlength="60" autocomplete="off" value="${viagemAtual().nome}"></label>${rodape('Salvar')}</form>`);
@@ -887,6 +943,8 @@ const ACOES = {
   },
   viagens: folhaViagens,
   renomear: folhaRenomear,
+  dias: folhaDias,
+  tirarDias: async () => { await alterarViagem({ inicio: null, dias: null }); folha.close(); desenhar(); },
   exportar,
   importar,
   atalho: () => {
@@ -1008,6 +1066,17 @@ function receber(lista) {
 app.addEventListener('focusout', () => setTimeout(() => {
   if (redesenhar && !$('#nova') && !app.contains(document.activeElement)) desenhar();
 }, 300));
+
+// O limite diário muda à meia-noite, mesmo com o app esquecido aberto.
+let diaMostrado = diaRelativo(0);
+const conferirDia = () => {
+  if (diaMostrado === diaRelativo(0)) return;
+  if (!viagemAtual() || app.contains(document.activeElement) && document.activeElement.matches('input, select, textarea')) return;
+  diaMostrado = diaRelativo(0);
+  desenhar();
+};
+document.addEventListener('visibilitychange', conferirDia);
+setInterval(conferirDia, 60000);
 
 async function ligarNuvem() {
   try {
