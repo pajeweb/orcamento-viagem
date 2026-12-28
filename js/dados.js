@@ -58,7 +58,7 @@ const listaValida = (l, item) => l === undefined || (Array.isArray(l) && l.lengt
 const VALIDAR = {
   viagem: (r) => texto(r.nome) && moedaValida(r.moedaBase) && ['unificado', 'porMoeda'].includes(r.modoAcerto)
     && Array.isArray(r.moedas) && r.moedas.every((m) => moedaValida(m?.codigo) && taxaValida(m.taxa))
-    && listaValida(r.categorias, (c) => texto(c?.id) && texto(c.nome))
+    && listaValida(r.categorias, (c) => texto(c?.id) && texto(c.nome) && ['undefined', 'boolean'].includes(typeof c.foraDoDia))
     && ((r.inicio ?? null) === null ? (r.dias ?? null) === null : dataValida(r.inicio) && Number.isInteger(r.dias) && r.dias >= 1 && r.dias <= 365),
   orcamento: (r) => texto(r.viagemId) && texto(r.nome) && moedaValida(r.moeda) && divisaoValida(r.divisao) && inteiro(r.valorReferencia)
     && r.divisao.partes.some((p) => p.pessoaId === r.referenciaId && (r.divisao.modo === 'igual' || p.pontos > 0))

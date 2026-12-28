@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inferir, PADRAO } from '../js/categorias.js';
+import { inferir, PADRAO, categoriasDe } from '../js/categorias.js';
 import { gastosPorCategoria, saldosOrcamento } from '../js/calculo.js';
 import { mesclar } from '../js/dados.js';
 
@@ -9,6 +9,7 @@ test('categoria pelo nome', () => {
     ['Bar do Peixe', 'bar'], ['Restaurante da Baixinha', 'restaurante'], ['Restaurante do Mercado', 'restaurante'], ['Mercado Municipal', 'mercado'],
     ['jantar no Bar do Peixe', 'bar'], ['Jantar', 'restaurante'], ['Táxi para o restaurante', 'transporte'], ['Metrô', 'transporte'],
     ['Ingressos do museu', 'passeios'], ['Farmácia', 'saude'], ['Pousada do Sol', 'hospedagem'], ['Cervejas', 'bar'],
+    ['Passagem aérea', 'passagens'], ['Passagens de trem', 'passagens'], ['Voo para Lisboa', 'passagens'], ['Passagem de metrô', 'transporte'], ['Ônibus', 'transporte'],
     ['Barbearia', null], ['Casa da Maria', null], ['Outros', null], ['', null],
   ]) assert.equal(inferir(nome, PADRAO), id, nome);
 });
@@ -40,4 +41,15 @@ test('categoria criada em outro aparelho não se perde ao juntar cópias', () =>
   const [r] = mesclar([{ ...v, alteradoEm: 9 }], [{ ...v, categorias: [...PADRAO, nova] }]);
   assert.deepEqual(r.categorias, [...PADRAO, nova]);
   assert.equal(mesclar([v], [{ ...v, alteradoEm: 2 }])[0].categorias, undefined);
+});
+
+test('listas de categorias gravadas antes do limite diário', () => {
+  const antiga = PADRAO.filter((c) => c.id !== 'passagens').map(({ id, nome }) => ({ id, nome }));
+  const fora = (l) => l.filter((c) => c.foraDoDia).map((c) => c.id);
+  assert.deepEqual(fora(categoriasDe({ categorias: antiga })), ['hospedagem', 'passagens']);
+  assert.deepEqual(fora(categoriasDe({ categorias: [{ id: 'x', nome: 'Passagem aérea' }, { id: 'y', nome: 'Hotéis' }] })), ['x', 'y']);
+  // depois de gravada com a opção, vale a escolha: excluir Passagens ou mudar a marca não volta atrás
+  const gravada = categoriasDe({ categorias: antiga }).filter((c) => c.id !== 'passagens').map((c) => ({ ...c, foraDoDia: c.id === 'compras' }));
+  assert.deepEqual(categoriasDe({ categorias: gravada }), gravada);
+  assert.equal(inferir('Passagem aérea', gravada), 'transporte');
 });

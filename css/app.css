@@ -91,7 +91,7 @@ textarea { resize: vertical; }
 fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: 8px; }
 .pessoa { display: grid; grid-template-columns: 1fr 92px 104px; gap: 10px; align-items: center; min-height: 52px; border-bottom: 1px solid var(--linha); }
 .igual .pessoa { grid-template-columns: 1fr 104px; }
-.pessoa label { display: flex; align-items: center; gap: 10px; min-height: 48px; overflow-wrap: anywhere; }
+.pessoa label, .marcar { display: flex; align-items: center; gap: 10px; min-height: 48px; overflow-wrap: anywhere; }
 .pessoa output { text-align: right; font-size: 14px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 input[type=checkbox] { flex: none; width: 24px; height: 24px; accent-color: var(--acao); }
 .grade { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-block: 16px; }

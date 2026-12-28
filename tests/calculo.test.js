@@ -139,3 +139,15 @@ test('limite diário se recalcula com os dias e os gastos', () => {
   assert.deepEqual(em('2027-03-01', 120000, 500), { limite: 0, resta: -500, proximos: 0 });
   assert.equal(em('2027-03-09', 0, 0), null);
 });
+
+test('hospedagem e passagens ficam fora do limite diário', () => {
+  const fixas = new Set(['hospedagem', 'passagens']);
+  const orc = { ...orcamento, categorias: [{ categoriaId: 'hospedagem', valor: 300000 }, { categoriaId: 'bar', valor: 50000 }] };
+  const g = (valor, categoriaId, divisao = igual('ana', 'beto')) => gasto({ valor, categoriaId, pagadorId: 'ana', divisao });
+  const ver = (gastos) => { const s = c.separarFixos(viagem, orc, gastos, fixas); return [s.total, s.porPessoa.get('ana'), s.porPessoa.get('beto'), s.diarios.length]; };
+  assert.deepEqual(ver([]), [300000, 180000, 120000, 0]); // só a reserva, 60/40
+  assert.deepEqual(ver([g(100000, 'hospedagem'), g(7000, 'bar')]), [300000, 170000, 130000, 1]); // pagar o reservado não muda o total separado
+  assert.deepEqual(ver([g(340000, 'hospedagem')]), [340000, 170000, 170000, 0]); // passou da reserva
+  assert.deepEqual(ver([g(80000, 'passagens', igual('ana'))]), [380000, 260000, 120000, 0]); // sem reserva: conta o gasto
+  assert.deepEqual(ver([g(80000, 'passagens', igual('carla'))]), [300000, 180000, 120000, 0]); // de quem não está no orçamento
+});

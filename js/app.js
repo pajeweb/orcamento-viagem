@@ -308,6 +308,7 @@ function telaOrcamento(v) {
     ${!souGestor() ? '' : livres ? h`<section><button class="botao" data-acao="orcamento">Novo orçamento</button></section>` : h`<p class="suave">Todas as pessoas já têm orçamento.</p>`}`;
 }
 const deHoje = (gastos) => gastos.filter((g) => g.data === diaRelativo(0));
+const enumerar = (l) => new Intl.ListFormat('pt-BR').format(l);
 /** Texto do limite diário de uma pessoa, categoria ou orçamento. */
 function textoDiario(d, moeda) {
   if (!d) return '';
@@ -315,9 +316,9 @@ function textoDiario(d, moeda) {
   return d.resta < 0 ? h`Hoje <strong class="num negativo">passou ${D.formatar(-d.resta, moeda)}</strong> do limite de ${D.formatar(d.limite, moeda)}`
     : h`Hoje ainda pode <strong class="num">${D.formatar(d.resta, moeda)}</strong> de ${D.formatar(d.limite, moeda)}`;
 }
-function blocoDiario(p, moeda, orcado, gasto, gastoHoje) {
+function blocoDiario(p, moeda, orcado, gasto, gastoHoje, separado, fixas) {
   if (!p) return souGestor() && h`<p class="suave">Para ver o limite de gasto por dia, informe os dias da viagem.</p><button class="botao" data-acao="dias">Informar os dias da viagem</button>`;
-  const planejado = h`Planejado: ${D.formatar(Math.floor(orcado / p.dias), moeda)} por dia, em ${p.dias} ${p.dias > 1 ? 'dias' : 'dia'}.`;
+  const planejado = h`Planejado: ${D.formatar(Math.floor(Math.max(orcado, 0) / p.dias), moeda)} por dia, em ${p.dias} ${p.dias > 1 ? 'dias' : 'dia'}.`;
   if (p.fase === 'depois') return h`<p class="suave">A viagem terminou. ${planejado}</p>`;
   const d = C.limiteDiario(p, orcado, gasto, gastoHoje);
   return h`<div class="diario"><h3>${p.fase === 'antes' ? 'Limite por dia' : `Limite de hoje, dia ${p.dia} de ${p.dias}`}</h3>
@@ -325,23 +326,29 @@ function blocoDiario(p, moeda, orcado, gasto, gastoHoje) {
     ${p.fase === 'durante' && h`<p>${d.resta < 0 ? h`Hoje já foram ${D.formatar(gastoHoje, moeda)}: <strong class="negativo">passou ${D.formatar(-d.resta, moeda)}</strong>.`
       : h`Hoje já foram ${D.formatar(gastoHoje, moeda)}. Ainda pode gastar <strong>${D.formatar(d.resta, moeda)}</strong>.`}</p>`}
     ${d.proximos !== null && gastoHoje > 0 && h`<p>A partir de amanhã: <strong>${D.formatar(d.proximos, moeda)}</strong> por dia.</p>`}
-    <p class="suave">${planejado}</p></div>`;
+    <p class="suave">${planejado}</p>
+    ${fixas.length > 0 && h`<p class="suave">${separado > 0 ? `Fora desta conta: ${D.formatar(separado, moeda)} de ${enumerar(fixas.map((c) => c.nome))}.`
+      : `${enumerar(fixas.map((c) => c.nome))} ${fixas.length > 1 ? 'ficam' : 'fica'} fora desta conta.${souGestor() ? ' Reserve o valor delas em “Alterar”, na divisão por categoria, para descontá-lo desde já.' : ''}`}</p>`}</div>`;
 }
 function blocoOrcamento(v, o, gastos) {
   const { moeda, divisao } = o;
   const linhas = C.saldosOrcamento(v, o, gastos);
   const soma = (k) => linhas.reduce((a, l) => a + l[k], 0);
   const p = C.periodo(v, diaRelativo(0));
-  const hoje = new Map(C.saldosOrcamento(v, o, deHoje(gastos)).map((l) => [l.pessoaId, l.gasto]));
+  const fixas = categoriasDe(v).filter((c) => c.foraDoDia);
+  const fixo = C.separarFixos(v, o, gastos, new Set(fixas.map((c) => c.id)));
+  const doDia = new Map(C.saldosOrcamento(v, o, fixo.diarios).map((l) => [l.pessoaId, l.gasto]));
+  const hoje = new Map(C.saldosOrcamento(v, o, deHoje(fixo.diarios)).map((l) => [l.pessoaId, l.gasto]));
+  const somar = (m) => [...m.values()].reduce((a, b) => a + b, 0);
   return h`<section><h2>${o.nome}</h2>
     <p>Restam <strong class="num">${D.formatar(soma('saldo'), moeda)}</strong> de <span class="num">${D.formatar(soma('orcado'), moeda)}</span></p>
-    ${blocoDiario(p, moeda, soma('orcado'), soma('gasto'), [...hoje.values()].reduce((a, b) => a + b, 0))}
+    ${blocoDiario(p, moeda, soma('orcado') - fixo.total, somar(doDia), somar(hoje), fixo.total, fixas)}
     ${linhas.map((l) => {
       const pontos = divisao.partes.find((p) => p.pessoaId === l.pessoaId).pontos;
       return h`<div class="saldo"><h3>${nome(l.pessoaId)}${pontos !== undefined && h` <span class="suave">${D.formatarPercentual(pontos)}</span>`}</h3>
       <div class="valor num ${l.saldo < 0 && 'negativo'}">${D.formatar(l.saldo, moeda)}</div>
       <progress class="${l.saldo < 0 && 'estourou'}" max="${Math.max(l.orcado, 1)}" value="${Math.min(l.gasto, Math.max(l.orcado, 1))}" aria-label="Parte usada do orçamento"></progress>
-      ${p && p.fase !== 'depois' && h`<p>${textoDiario(C.limiteDiario(p, l.orcado, l.gasto, hoje.get(l.pessoaId)), moeda)}</p>`}
+      ${p && p.fase !== 'depois' && h`<p>${textoDiario(C.limiteDiario(p, l.orcado - fixo.porPessoa.get(l.pessoaId), doDia.get(l.pessoaId), hoje.get(l.pessoaId)), moeda)}</p>`}
       <dl><dt>Orçamento</dt><dd>${D.formatar(l.orcado, moeda)}</dd>
       <dt>Parte nos gastos</dt><dd>${D.formatar(l.gasto, moeda)}</dd>
       ${(l.porMoeda.size > 1 || (l.porMoeda.size > 0 && !l.porMoeda.has(moeda))) && [...l.porMoeda].map(([m, val]) => h`<dt class="suave">em ${m}</dt><dd class="suave">${D.formatar(val, m)}</dd>`)}
@@ -368,7 +375,7 @@ function blocoCategorias(v, o, gastos, total, p) {
       ${limite === undefined ? limites.size > 0 && h`<span class="suave">gastos, sem valor reservado</span>`
         : h`<progress class="${saldo < 0 && 'estourou'}" max="${limite}" value="${Math.min(usado, limite)}" aria-label="Parte usada em ${c.nome}"></progress>
         <span class="suave">${D.formatar(usado, o.moeda)} de ${D.formatar(limite, o.moeda)}</span>
-        ${p && p.fase !== 'depois' && h`<div class="por-dia">${textoDiario(C.limiteDiario(p, limite, usado, hoje.get(c.id) ?? 0), o.moeda)}</div>`}`}</div>`;
+        ${p && p.fase !== 'depois' && h`<div class="por-dia ${c.foraDoDia && 'suave'}">${c.foraDoDia ? 'Fora do limite diário' : textoDiario(C.limiteDiario(p, limite, usado, hoje.get(c.id) ?? 0), o.moeda)}</div>`}`}</div>`;
   })}${limites.size > 0 && livre > 0 && h`<p class="suave">Ainda não distribuído entre as categorias: ${D.formatar(livre, o.moeda)}.</p>`}</div>`;
 }
 
@@ -409,7 +416,7 @@ function telaViagem(v) {
         <input id="taxa-${m.codigo}" data-taxa="${m.codigo}" inputmode="decimal" autocomplete="off" value="${D.cotacaoParaCampo(m.taxa, m.invertida)}" ${!gere && 'disabled'}>
         ${gere && h`<button class="botao curto perigo" data-acao="tirarMoeda" data-id="${m.codigo}" aria-label="Remover ${m.codigo}">Remover</button>`}</div>`)}
       ${gere && h`<button class="botao" data-acao="moeda">Adicionar moeda</button>`}</section>
-    <section><h2>Categorias</h2><ul class="linhas">${categoriasDe(v).map((c) => h`<li><button class="item" data-acao="categoria" data-id="${c.id}" ${!gere && 'disabled'}><span>${c.nome}</span><span class="suave">${gere && 'Editar'}</span></button></li>`)}</ul>
+    <section><h2>Categorias</h2><ul class="linhas">${categoriasDe(v).map((c) => h`<li><button class="item" data-acao="categoria" data-id="${c.id}" ${!gere && 'disabled'}><span>${c.nome}${c.foraDoDia && h`<br><span class="suave">Fora do limite diário</span>`}</span><span class="suave">${gere && 'Editar'}</span></button></li>`)}</ul>
       ${gere && h`<button class="botao" data-acao="categoria">Adicionar categoria</button>`}</section>
     <section><h2>Pessoas</h2><ul class="linhas">${lista.map((p) => h`<li><button class="item" data-acao="pessoa" data-id="${p.id}" ${!gere && 'disabled'}><span>${p.nome}${estaOnline(v) && h`<br><span class="suave">${emails[p.id] ?? 'Sem acesso: falta o e-mail'}</span>`}</span>
         <span class="suave">${p.id === euId() ? 'Você' : gere && 'Editar'}</span></button></li>`)}</ul>
@@ -690,6 +697,7 @@ function folhaOrcamento(o) {
   const form = $('#f-orc');
   const f = form.elements;
   let referencia = o?.referenciaId ?? euId();
+  const fixas = new Set(categoriasDe(v).filter((c) => c.foraDoDia).map((c) => c.id));
   const montar = () => {
     const divisao = lerDivisao(form);
     const valorReferencia = D.lerValor(f.valor.value, f.moeda.value);
@@ -710,7 +718,7 @@ function folhaOrcamento(o) {
       const zero = /^0*([.,]0*)?%?$/.test(t.replace(/\s/g, ''));
       if (valor) itens.push({ categoriaId: l.dataset.categoria, valor });
       else if (!zero) erro ??= `Valor inválido em ${nomeCategoria(l.dataset.categoria)}.`;
-      $('output', l).innerHTML = h`${valor && (t.endsWith('%') ? D.formatar(valor, moeda) : D.formatarPercentual(Math.round((valor * 10000) / total)))}${valor && v.dias && h`<br><span class="suave">${D.formatar(Math.floor(valor / v.dias), moeda)}/dia</span>`}`;
+      $('output', l).innerHTML = h`${valor && (t.endsWith('%') ? D.formatar(valor, moeda) : D.formatarPercentual(Math.round((valor * 10000) / total)))}${valor && v.dias && !fixas.has(l.dataset.categoria) && h`<br><span class="suave">${D.formatar(Math.floor(valor / v.dias), moeda)}/dia</span>`}`;
     }
     const resto = total - itens.reduce((a, c) => a + c.valor, 0);
     if (resto < 0) erro ??= `As categorias passam do total em ${D.formatar(-resto, moeda)}.`;
@@ -725,8 +733,9 @@ function folhaOrcamento(o) {
     const { erro, orcamento } = montar();
     const r = erro ? null : C.calcularOrcamento(orcamento);
     mostrarPartes(form, orcamento.divisao, r?.porPessoa, orcamento.moeda);
-    $('#total-orc').innerHTML = r ? h`Total: <strong>${D.formatar(r.total, orcamento.moeda)}</strong>${v.dias && h`, ou ${D.formatar(Math.floor(r.total / v.dias), orcamento.moeda)} por dia em ${v.dias} ${v.dias > 1 ? 'dias' : 'dia'}`}` : '';
     const c = r && lerCategorias(r.total, orcamento.moeda);
+    const separado = c ? c.itens.filter((x) => fixas.has(x.categoriaId)).reduce((a, x) => a + x.valor, 0) : 0;
+    $('#total-orc').innerHTML = r ? h`Total: <strong>${D.formatar(r.total, orcamento.moeda)}</strong>${v.dias && h`<br><strong>${D.formatar(Math.floor(Math.max(r.total - separado, 0) / v.dias), orcamento.moeda)}</strong> por dia em ${v.dias} ${v.dias > 1 ? 'dias' : 'dia'}${separado > 0 && h`, sem contar ${D.formatar(separado, orcamento.moeda)} de ${enumerar(categoriasDe(v).filter((x) => fixas.has(x.id) && c.itens.some((i) => i.categoriaId === x.id)).map((x) => x.nome))}`}`}` : '';
     $('#resto-orc').textContent = !c ? 'Preencha antes o valor do orçamento.' : c.erro ?? `Falta distribuir: ${D.formatar(c.resto, orcamento.moeda)}.`;
     $('#resto-orc').classList.toggle('negativo', Boolean(c?.erro));
   };
@@ -788,6 +797,8 @@ function folhaCategoria(id) {
   const emUso = [...registros.values()].some((r) => r.viagemId === viagemId && (r.categoriaId === id || r.categorias?.some((x) => x.categoriaId === id)));
   abrirFolha(h`<form id="f-categoria"><h2 id="folha-titulo">${c ? 'Editar categoria' : 'Adicionar categoria'}</h2>
     <label class="campo"><span>Nome</span><input name="nome" required maxlength="40" autocomplete="off" value="${c?.nome}"></label>
+    <label class="marcar"><input type="checkbox" name="fora" ${c?.foraDoDia && 'checked'}>Deixar fora do limite diário</label>
+    <p class="suave">Para o que não é gasto do dia a dia, como hotel e passagem.</p>
     ${c && (emUso || lista.length < 2) && h`<p class="suave">Não pode ser excluída, porque já foi usada em gastos ou no orçamento, ou é a única.</p>`}
     ${rodape('Salvar', c && !emUso && lista.length > 1 && h`<button type="button" class="botao perigo" data-acao="tirarCategoria" data-id="${id}">Excluir</button>`)}</form>`);
   const form = $('#f-categoria');
@@ -795,7 +806,8 @@ function folhaCategoria(id) {
     const n = form.elements.nome.value.trim();
     if (!n) return 'Escreva o nome.';
     if (repetido([n, ...lista.filter((x) => x.id !== id).map((x) => x.nome)])) return 'Já existe uma categoria com esse nome.';
-    await alterarViagem({ categorias: c ? lista.map((x) => (x.id === id ? { ...x, nome: n } : x)) : [...lista, { id: crypto.randomUUID(), nome: n }] });
+    const foraDoDia = form.elements.fora.checked;
+    await alterarViagem({ categorias: c ? lista.map((x) => (x.id === id ? { ...x, nome: n, foraDoDia } : x)) : [...lista, { id: crypto.randomUUID(), nome: n, foraDoDia }] });
     return null;
   });
 }

@@ -2,18 +2,25 @@
 import { semAcento } from './voz.js';
 
 export const PADRAO = [
-  ['mercado', 'Mercado'], ['restaurante', 'Restaurante'], ['bar', 'Bar'], ['transporte', 'Transporte'], ['hospedagem', 'Hospedagem'],
+  ['mercado', 'Mercado'], ['restaurante', 'Restaurante'], ['bar', 'Bar'], ['transporte', 'Transporte'], ['hospedagem', 'Hospedagem'], ['passagens', 'Passagens'],
   ['passeios', 'Passeios'], ['compras', 'Compras'], ['saude', 'Saúde'], ['outros', 'Outros'],
-].map(([id, nome]) => ({ id, nome }));
+].map(([id, nome]) => ({ id, nome, foraDoDia: ['hospedagem', 'passagens'].includes(id) }));
 
-export const categoriasDe = (viagem) => viagem.categorias ?? PADRAO;
+/** `foraDoDia`: a categoria não entra no limite diário. Listas gravadas antes dessa opção recebem o padrão e a categoria Passagens. */
+export function categoriasDe({ categorias }) {
+  if (!categorias) return PADRAO;
+  const lista = categorias.map((c) => ({ ...c, foraDoDia: c.foraDoDia ?? /^(hospeda|hote[li]|passage[mn])/.test(semAcento(c.nome)) }));
+  if (categorias.some((c) => 'foraDoDia' in c) || lista.some((c) => c.id === 'passagens' || /^passage[mn]/.test(semAcento(c.nome)))) return lista;
+  return [...lista, PADRAO.find((c) => c.id === 'passagens')];
+}
 
 // Tipo de lugar ou serviço: decide sozinho.
 const LUGARES = {
   mercado: 'mercado supermercado hipermercado minimercado mercearia hortifruti sacolao',
   restaurante: 'restaurante pizzaria lanchonete churrascaria hamburgueria sorveteria cafeteria cantina bistro trattoria osteria rodizio ifood',
   bar: 'bar barzinho boteco botequim pub cervejaria adega choperia balada boate',
-  transporte: 'taxi uber cabify onibus metro trem bonde voo aviao aeroporto barco balsa ferry transfer passagem gasolina combustivel posto estacionamento pedagio locadora',
+  transporte: 'taxi uber cabify onibus metro trem bonde aeroporto barco balsa ferry transfer gasolina combustivel posto estacionamento pedagio locadora',
+  passagens: 'passagem passagens voo aviao',
   hospedagem: 'hotel pousada hostel albergue airbnb hospedagem resort',
   passeios: 'museu ingresso passeio tour excursao parque teatro cinema castelo zoologico aquario',
   compras: 'loja shopping souvenir lembranca lembrancinha presente roupa',
@@ -37,7 +44,9 @@ const singular = (p) => (p.length > 3 ? p.replace(/s$/, '') : p);
  * @param {{descricao:string,categoriaId?:string|null}[]} anteriores gastos já lançados, do mais novo ao mais antigo
  */
 export function inferir(descricao, categorias, anteriores = []) {
-  const lista = palavras(descricao);
+  let lista = palavras(descricao);
+  // "Passagem de metrô" é transporte do dia a dia.
+  if (lista.some((p) => /^(metro|bonde|circular)$/.test(p))) lista = lista.filter((p) => !/^passage(m|ns)$/.test(p));
   if (!lista.length) return null;
   const existe = (id) => categorias.some((c) => c.id === id);
   // Mesmo nome já classificado antes: repete a escolha.
@@ -51,6 +60,7 @@ export function inferir(descricao, categorias, anteriores = []) {
     if (porNome) return porNome[0];
     const id = POR_LUGAR.get(lista[i]) ?? POR_LUGAR.get(base[i]);
     if (existe(id)) return id;
+    if (id === 'passagens' && existe('transporte')) return 'transporte';
   }
   for (const [i, p] of base.entries()) {
     const id = POR_CONSUMO.get(lista[i]) ?? POR_CONSUMO.get(p);

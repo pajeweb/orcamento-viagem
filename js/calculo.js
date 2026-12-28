@@ -116,6 +116,21 @@ export function gastosPorCategoria(viagem, orc, gastos, conhecidas) {
   return porCategoria;
 }
 
+/**
+ * Separa do orçamento o que não entra no limite diário (hospedagem, passagens): o já gasto nessas categorias, na parte de cada pessoa,
+ * e o que ainda está reservado para elas, dividido como o orçamento.
+ * → { porPessoa: Map pessoaId → valor separado, total, diarios: os gastos que contam no dia a dia }
+ */
+export function separarFixos(viagem, orc, gastos, fixas) {
+  const doFixo = gastos.filter((g) => fixas.has(g.categoriaId));
+  const usado = gastosPorCategoria(viagem, orc, doFixo, fixas);
+  const aGastar = (orc.categorias ?? []).filter((c) => fixas.has(c.categoriaId))
+    .reduce((a, c) => a + Math.max(c.valor - (usado.get(c.categoriaId) ?? 0), 0), 0);
+  const reserva = dividir(aGastar, orc.divisao);
+  const porPessoa = new Map(saldosOrcamento(viagem, orc, doFixo).map((l) => [l.pessoaId, l.gasto + reserva.get(l.pessoaId)]));
+  return { porPessoa, total: [...porPessoa.values()].reduce((a, b) => a + b, 0), diarios: gastos.filter((g) => !fixas.has(g.categoriaId)) };
+}
+
 /** Em que ponto da viagem está `hoje` (AAAA-MM-DD)? null se o período não foi definido. `restantes` conta o próprio dia. */
 export function periodo(viagem, hoje) {
   const { inicio, dias } = viagem;
